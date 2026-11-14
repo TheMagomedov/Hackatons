@@ -37,6 +37,7 @@ from app.shared.models import (
     TaskIntent,
 )
 from app.storage.access import AccessRepository
+from app.storage.admin import AdminRepository
 from app.storage.api_keys import APIKeyRepository
 from app.storage.campaigns import CampaignRepository
 
@@ -62,7 +63,7 @@ def _new_id() -> str:
     return str(uuid4())
 
 
-class Repository(AccessRepository, APIKeyRepository, CampaignRepository):
+class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRepository):
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
         self._uri = self.db_path == ":memory:"

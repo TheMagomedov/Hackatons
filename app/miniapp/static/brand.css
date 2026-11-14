@@ -52,6 +52,21 @@ html {scroll-padding-top:calc(128px + var(--safe-top))}
 body[data-theme="light"] .brand-logo-color {display:block}
 body[data-theme="light"] .brand-logo-white {display:none}
 .brand-product {font-size:11px;font-weight:500;line-height:1.6;max-width:76px;color:var(--subtle)}
+.admin-entry[hidden] {display:none!important}
+.admin-entry {width:44px;height:44px;border-radius:6px}
+.admin-entry[aria-current="page"] {color:var(--ink);border-color:var(--mint);background:var(--raised)}
+@media(min-width:761px) and (max-width:1050px) {
+  body[data-admin-access="allowed"] .brand-product {display:none}
+  body[data-admin-access="allowed"] .topbar {gap:12px}
+  body[data-admin-access="allowed"] .desktop-nav {gap:10px}
+}
+@media(max-width:550px) {
+  body[data-admin-access="allowed"] .brand-logo-window {width:96px}
+  body[data-admin-access="allowed"] .topbar {gap:8px;padding-inline:12px}
+  body[data-admin-access="allowed"] .top-actions {gap:6px}
+  body[data-admin-access="allowed"] .workspace {max-width:calc(100vw - 238px);padding-inline:6px}
+  body[data-admin-access="allowed"] .workspace select {min-width:30px}
+}
 .desktop-nav {gap:clamp(12px,1.7vw,24px)}
 .desktop-nav button {font-weight:500;font-size:14px;padding-inline:3px;min-width:44px}
 .desktop-nav button[aria-current] {box-shadow:inset 0 -3px var(--accent)}

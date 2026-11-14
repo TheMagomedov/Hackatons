@@ -38,6 +38,21 @@ test('only explicit owner/operator write grants are accepted; preview has a loca
   assert.equal(access.resolve(reviewer, true).can_write, false);
 });
 
+test('administration requires a writable owner or admin and an explicit boolean grant', () => {
+  const access = rules();
+  for (const input of [undefined,null,{},owner,reviewer,{role:'owner',can_admin:true},
+    {role:'owner',can_write:false,can_admin:true},{role:'owner',can_write:true,can_admin:1},
+    {role:'owner',can_write:true,can_admin:'true'},{role:'operator',can_write:true,can_admin:true},
+    {role:'reviewer',can_write:true,can_admin:true},{role:'admin',can_write:true},
+    {role:'admin',can_write:false,can_admin:true},{role:'admin',can_write:true,can_admin:'true'}]) {
+    assert.equal(access.resolve(input).can_admin,false,JSON.stringify(input));
+  }
+  assert.equal(access.resolve({...owner,can_admin:true}).can_admin,true);
+  assert.equal(access.resolve({role:'admin',can_write:true,can_admin:true}).can_admin,true);
+  assert.equal(access.resolve(undefined,true).can_admin,true,'Explicit preview default is isolated');
+  assert.equal(access.resolve({...reviewer,can_admin:true},true).can_admin,false);
+});
+
 test('reviewers retain reads and cannot invoke any mutation or future unclassified action', () => {
   const access = rules();
   for (const action of ['new-business','manual-profile','analyze','confirm-profile','add-source','upload-pdf',

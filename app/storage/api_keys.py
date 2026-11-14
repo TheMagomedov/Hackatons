@@ -24,10 +24,10 @@ class APIKeyRepository:
             raise InvalidInput('Лимит: целое число от 0 до 10000 или общий лимит.')
         with self._transaction() as conn:
             business = self._business(conn, business_id)
-            if business.owner_id != actor_id or business.archived:
-                raise Forbidden('Лимит задаёт владелец действующей компании.')
+            if self._access_role(conn, business.owner_id, actor_id) not in {'owner', 'admin'} or business.archived:
+                raise Forbidden('Лимит задаёт владелец или администратор действующей компании.')
             self._save_business(conn, business.model_copy(update={'ai_daily_limit': limit}))
-            self._audit(conn, 'business', business_id, 'ai_limit_changed', now, limit=limit)
+            self._audit(conn, 'business', business_id, 'ai_limit_changed', now, limit=limit, actor_id=actor_id)
 
     @staticmethod
     def initialize_api_keys(conn):
@@ -49,8 +49,8 @@ class APIKeyRepository:
             raise InvalidInput('Укажите название, права read/generate/leads и срок от 1 до 90 дней.')
         with self._transaction() as conn:
             business = self._business(conn, business_id)
-            if business.owner_id != actor_id or business.archived:
-                raise Forbidden('API-ключи создаёт владелец действующей компании.')
+            if self._access_role(conn, business.owner_id, actor_id) not in {'owner', 'admin'} or business.archived:
+                raise Forbidden('API-ключи создаёт владелец или администратор действующей компании.')
             if conn.execute('SELECT COUNT(*) FROM api_keys WHERE business_id=? AND revoked_at IS NULL '
                             'AND expires_at>?', (business_id, now.isoformat())).fetchone()[0] >= 10:
                 raise Conflict('Не больше 10 действующих ключей на компанию. Отзовите ненужные.')
@@ -59,24 +59,27 @@ class APIKeyRepository:
             conn.execute('INSERT INTO api_keys VALUES(?,?,?,?,?,?,?,?,NULL,NULL)',
                          (key_id, business_id, actor_id, name.strip(), hashlib.sha256(token.encode()).hexdigest(),
                           json.dumps(sorted(set(scopes))), now.isoformat(), (now + timedelta(days=days)).isoformat()))
-            self._audit(conn, 'api_key', key_id, 'issued', now, business_id=business_id, scopes=scopes)
+            self._audit(conn, 'api_key', key_id, 'issued', now,
+                        business_id=business_id, scopes=scopes, actor_id=actor_id)
             row = conn.execute('SELECT * FROM api_keys WHERE id=?', (key_id,)).fetchone()
             return {**self._key_view(row), 'token': token}
 
     def list_api_keys(self, business_id, actor_id):
         with self._reader() as conn:
-            if self._business(conn, business_id).owner_id != actor_id:
-                raise Forbidden('Ключи доступны только владельцу.')
+            business = self._business(conn, business_id)
+            if self._access_role(conn, business.owner_id, actor_id) not in {'owner', 'admin'}:
+                raise Forbidden('Ключи доступны владельцу и администраторам.')
             return [self._key_view(row) for row in conn.execute(
                 'SELECT * FROM api_keys WHERE business_id=? ORDER BY created_at DESC LIMIT 100', (business_id,))]
 
     def revoke_api_key(self, business_id, actor_id, key_id, now):
         with self._transaction() as conn:
-            if self._business(conn, business_id).owner_id != actor_id:
-                raise Forbidden('Ключи отзывает только владелец.')
+            business = self._business(conn, business_id)
+            if self._access_role(conn, business.owner_id, actor_id) not in {'owner', 'admin'}:
+                raise Forbidden('Ключи отзывает владелец или администратор.')
             conn.execute('UPDATE api_keys SET revoked_at=? WHERE business_id=? AND id=? AND revoked_at IS NULL',
                          (now.isoformat(), business_id, key_id))
-            self._audit(conn, 'api_key', key_id, 'revoked', now, business_id=business_id)
+            self._audit(conn, 'api_key', key_id, 'revoked', now, business_id=business_id, actor_id=actor_id)
 
     def authenticate_api_key(self, token, scope, now):
         if not isinstance(token, str) or not token.startswith('ss_') or len(token) != 46:
@@ -90,6 +93,13 @@ class APIKeyRepository:
             business = self._business(conn, row['business_id'])
             if business.archived or not self._may_operate(conn, business.owner_id, row['actor_id'], business.id):
                 raise Forbidden('Доступ API к этой компании закрыт.')
+            # Re-granting a member must not revive a token issued before their access was revoked.
+            cutoff = self._revocation_sequence(conn, row['actor_id'])
+            if cutoff is not None:
+                issued = conn.execute("SELECT MAX(id) FROM audit WHERE entity_type='api_key' "
+                                      "AND entity_id=? AND action='issued'", (row['id'],)).fetchone()[0]
+                if issued is None or issued <= cutoff:
+                    raise Forbidden('Доступ владельца API-ключа был отозван. Создайте новый ключ.')
             minute = now.replace(second=0, microsecond=0).isoformat()
             conn.execute('DELETE FROM api_key_rate WHERE minute<?', ((now-timedelta(minutes=2)).isoformat(),))
             conn.execute('INSERT INTO api_key_rate VALUES(?,?,1) ON CONFLICT(key_id,minute) '

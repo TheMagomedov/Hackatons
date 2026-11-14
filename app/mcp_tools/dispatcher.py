@@ -110,7 +110,7 @@ class ToolDispatcher:
     def list_tools(self):
         role = self._authorize()
         return [tool.schema() for tool in TOOLS
-                if not tool.writes or (self.allow_prepare and role in {"owner", "operator"})]
+                if not tool.writes or (self.allow_prepare and role in {"owner", "admin", "operator"})]
 
     async def call(self, name: str, arguments: dict):
         tool = CATALOG.get(name)

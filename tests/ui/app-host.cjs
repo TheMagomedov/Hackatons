@@ -32,9 +32,15 @@ async function application(access = {role:'reviewer',can_write:false}, preview =
   const nav = ['overview','content','work','reports','business'].map(view => {
     const control = node('nav-'+view); control.dataset.view=view; return control;
   });
+  const adminEntry = node('[data-admin-entry]');
+  adminEntry.dataset.view = 'admin';
+  adminEntry.setAttribute('data-admin-entry', '');
+  adminEntry.hidden = true;
   const document = {
     body:Object.assign(node('body'),{dataset:{mode:preview?'preview':'live'}}),
-    querySelector:node,querySelectorAll:selector => selector==='nav [data-view]' ? nav : [],
+    querySelector:node,querySelectorAll:selector => selector==='nav [data-view]' ? nav
+      : selector==='nav [data-view], [data-admin-entry]' ? [...nav,adminEntry]
+      : selector==='[data-admin-entry]' ? [adminEntry] : [],
     addEventListener:(kind,handler) => listeners.set('document:'+kind,handler),
   };
   const data = {access,runtime_mode:'live',businesses:[{id:'one',name:'Компания'}],business:{id:'one',name:'Компания',
@@ -50,14 +56,15 @@ async function application(access = {role:'reviewer',can_write:false}, preview =
     return jsonReply(data);
   }
   let responder = options.respond || defaultResponder;
-  const window = {addEventListener() {},scrollTo() {},
+  const window = {addEventListener:(kind,handler) => listeners.set('window:'+kind,handler),scrollTo() {},
     Telegram:{WebApp:{initData:'test-only',ready() {},expand() {},onEvent() {},isVersionAtLeast:() => false}},
     TirazhDemoStore:{read:() => ({data:null}),write:() => true},
     TirazhHTTP:{request:async (url,requestOptions) => { requests.push({url,options:requestOptions}); return responder(url,requestOptions); }},
   };
   if (options.sdk === false) delete window.Telegram;
   if (options.nativeBridge) window.TelegramWebviewProxy = options.nativeBridge;
-  const location = {hash:options.hash || '',reload() {}};
+  if (options.admin) window.TirazhAdmin = options.admin;
+  const location = {hash:options.hash || '',reloads:0,reload() { this.reloads++; }};
   const timers=new Map(); let timerId=0;
   const context = vm.createContext({window,document,location,history:{replaceState(_state,_unused,hash) { location.hash=hash; }},
     structuredClone,URLSearchParams,URL,crypto:{randomUUID:() => 'test-id'},Option:function(text,value) { return {text,value}; },
@@ -66,7 +73,10 @@ async function application(access = {role:'reviewer',can_write:false}, preview =
   });
   vm.runInContext(fs.readFileSync(path.join(staticDir,'session.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(staticDir,'access.js'),'utf8'),context);
-  if (preview) vm.runInContext(fs.readFileSync(path.join(staticDir,'preview-runtime.js'),'utf8'),context);
+  if (preview) {
+    vm.runInContext(fs.readFileSync(path.join(staticDir,'preview-runtime.js'),'utf8'),context);
+    vm.runInContext(fs.readFileSync(path.join(staticDir,'admin-preview.js'),'utf8'),context);
+  }
   vm.runInContext(fs.readFileSync(path.join(staticDir,'app.js'),'utf8'),context);
   await tick();
   return {context,nodes,listeners,requests,data,nav,defaultResponder,

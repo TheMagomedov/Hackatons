@@ -39,7 +39,7 @@ async def test_company_scope_enforced_for_lists_direct_reads_writes_and_owner_ad
     manual.client.session.headers['X-Telegram-Init-Data'] = signed_data(manual.now[0], actor=actor)
     state = await (await manual.client.get('/mini/api/state')).json()
     assert [b['id'] for b in state['businesses']] == [manual.business.id]
-    assert state['access'] == {'role': 'reviewer', 'can_write': False}
+    assert state['access'] == {'role': 'reviewer', 'can_write': False, 'can_admin': False}
     assert (await manual.client.get('/mini/api/state?business='+other.id)).status == 403
     assert (await manual.client.post(manual.prefix+'/source', json={'kind':'text','value':'Описание'})).status == 403
     assert (await manual.client.get(manual.prefix+'/team')).status == 403

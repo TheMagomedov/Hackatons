@@ -18,6 +18,7 @@ class Settings(BaseModel):
     mode: Literal["demo", "live"] = "demo"
     data_dir: Path = Path("var")
     owner_id: int = Field(default=1, gt=0)
+    admin_telegram_ids: tuple[int, ...] = ()
     timezone: str = "Europe/Moscow"
     telegram_bot_token: SecretStr | None = None
     vk_group_id: int | None = Field(default=None, gt=0)
@@ -42,6 +43,27 @@ class Settings(BaseModel):
     ai_cache_ttl_seconds: int = Field(default=900, ge=0, le=86400)
     local_text_fallback_model: str = Field(default="", max_length=128)
     rag_embeddings_dir: str = Field(default='', max_length=1024)
+
+    @field_validator("admin_telegram_ids", mode="before")
+    @classmethod
+    def validate_admin_ids(cls, value):
+        if isinstance(value, str):
+            if not value.strip():
+                return ()
+            if len(value) > 1024:
+                raise ValueError("ADMIN_TELEGRAM_IDS must contain at most 20 positive Telegram IDs")
+            parts = [part.strip() for part in value.split(',')]
+            if any(not part.isascii() or not part.isdigit() or len(part) > 19 for part in parts):
+                raise ValueError("ADMIN_TELEGRAM_IDS must contain comma-separated positive integer IDs")
+            value = tuple(int(part) for part in parts)
+        if not isinstance(value, (tuple, list)) or any(
+            type(actor) is not int or not 1 <= actor <= 2**63 - 1 for actor in value
+        ):
+            raise ValueError("Admin Telegram IDs must be positive integers")
+        result = tuple(dict.fromkeys(value))
+        if len(result) > 20:
+            raise ValueError("At most 20 additional administrators may be configured")
+        return result
 
     @field_validator("timezone")
     @classmethod
@@ -93,6 +115,7 @@ class Settings(BaseModel):
             "APP_MODE": "mode",
             "DATA_DIR": "data_dir",
             "OWNER_TELEGRAM_ID": "owner_id",
+            "ADMIN_TELEGRAM_IDS": "admin_telegram_ids",
             "APP_TIMEZONE": "timezone",
             "TELEGRAM_BOT_TOKEN": "telegram_bot_token",
             "VK_GROUP_ID": "vk_group_id",

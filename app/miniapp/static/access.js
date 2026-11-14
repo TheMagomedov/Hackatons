@@ -9,13 +9,15 @@ window.TirazhAccess = (() => {
     "post-revisions", "visual-archive", "visual-gallery", "open-visual", "business-archive", "job-visual",
     "marketing-history", "open-marketing", "download-marketing", "campaigns", "videos", "open-video", "download-video",
   ]);
-  const reason = "Доступ для просмотра: изменения, обращения к AI и публикации доступны владельцу и операторам.";
+  const reason = "Доступ для просмотра: изменения, обращения к AI и публикации доступны владельцу, администраторам и операторам.";
   const previous = new WeakMap();
 
   function resolve(access, preview = false) {
-    if (preview && access == null) return {role: "owner", can_write: true};
-    const role = ["owner", "operator", "reviewer"].includes(access?.role) ? access.role : "unknown";
-    return {role, can_write: ["owner", "operator"].includes(role) && access?.can_write === true};
+    if (preview && access == null) return {role: "owner", can_write: true, can_admin: true};
+    const candidate = ["owner", "admin", "operator", "reviewer"].includes(access?.role) ? access.role : "unknown";
+    const role = candidate === "admin" && (access?.can_write !== true || access?.can_admin !== true) ? "unknown" : candidate;
+    const can_write = ["owner", "admin", "operator"].includes(role) && access?.can_write === true;
+    return {role, can_write, can_admin: ["owner", "admin"].includes(role) && can_write && access?.can_admin === true};
   }
   function requiresWrite(action) {
     // New actions are protected until explicitly classified as read-only.

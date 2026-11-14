@@ -278,7 +278,8 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
         else:
             html = html.replace("<!-- PREVIEW_RUNTIME -->",
                                 '<script src="./demo-store.js" defer></script>'
-                                '<script src="./preview-runtime.js" defer></script>')
+                                '<script src="./preview-runtime.js" defer></script>'
+                                '<script src="./admin-preview.js" defer></script>')
         return web.Response(text=html, content_type="text/html")
 
     async def health(request):
@@ -298,7 +299,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
 
     async def static_file(request):
         name = request.match_info["name"]
-        if name in {"demo-store.js", "preview-runtime.js"} and SERVICE in request.app:
+        if name in {"demo-store.js", "preview-runtime.js", "admin-preview.js"} and SERVICE in request.app:
             raise web.HTTPNotFound()
         response = web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
         if name.endswith(".woff2"):
@@ -310,7 +311,8 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
     async def state(request):
         svc, actor = context(request)
         role = svc.access_role(actor)
-        access = {"role": role, "can_write": role in ("owner", "operator")}
+        access = {"role": role, "can_write": role in ("owner", "admin", "operator"),
+                  "can_admin": svc.can_admin(actor)}
         businesses = svc.list_businesses(actor)
         selected_id = request.query.get("business")
         selected = svc.get_business(actor, selected_id) if selected_id else (businesses[-1] if businesses else None)
@@ -322,7 +324,8 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
                                       "runtime_mode": svc.settings.mode, "capabilities": svc.capabilities(actor),
                                       "access": access})
         role = svc.repo.business_role(svc.settings.owner_id, actor, selected.id)
-        access = {"role": role, "can_write": role in ('owner', 'operator')}
+        access = {"role": role, "can_write": role in ('owner', 'admin', 'operator'),
+                  "can_admin": svc.can_admin(actor)}
         posts = svc.list_posts(actor, selected.id)
         counts = Counter(p.status for p in posts)
         sources = svc.list_sources(actor, selected.id)
@@ -700,7 +703,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
         web.get("/mini/", index),
         web.get("/mini/health", health),
         web.post("/mini/session/vk", vk_session),
-        web.get(r"/mini/{name:styles\.css|overview\.css|calendar\.css|brand\.css|app\.js|session\.js|demo-store\.js|preview-runtime\.js|transport\.js|access\.js|inter-variable\.woff2|inter-OFL\.txt|brand-logo(?:-white)?\.png|brand-pattern-[123]\.png|brand-(?:intro|avenir-regular|avenir-medium|avenir-demi|avenir-bold)\.ttf}", static_file),
+        web.get(r"/mini/{name:styles\.css|overview\.css|calendar\.css|brand\.css|admin\.css|app\.js|admin\.js|admin-preview\.js|session\.js|demo-store\.js|preview-runtime\.js|transport\.js|access\.js|inter-variable\.woff2|inter-OFL\.txt|brand-logo(?:-white)?\.png|brand-pattern-[123]\.png|brand-(?:intro|avenir-regular|avenir-medium|avenir-demi|avenir-bold)\.ttf}", static_file),
         web.get("/mini/api/state", state),
         web.get("/mini/api/business/{id}/posts", posts),
         web.get("/mini/api/business/{id}/calendar", calendar),
@@ -755,6 +758,9 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
     from app.miniapp.external import register
 
     register(app, service, context, json_body)
+    from app.miniapp.admin import register as register_admin
+
+    register_admin(app, context, json_body)
     return app
 
 

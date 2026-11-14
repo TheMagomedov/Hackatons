@@ -82,6 +82,7 @@ class BackendService:
         self.repo = repository
         self.files = files
         self.settings = settings
+        self.repo.configure_admins(settings.owner_id, settings.admin_telegram_ids)
         self.ai = ai
         self.images = images
         self.publisher = publisher
@@ -102,6 +103,15 @@ class BackendService:
 
     def require_access(self, actor_id: int, *, write: bool = False) -> str:
         return self.repo.require_access(self.settings.owner_id, actor_id, write=write)
+
+    def can_admin(self, actor_id: int) -> bool:
+        return self.access_role(actor_id) in {'owner', 'admin'}
+
+    def require_admin(self, actor_id: int) -> str:
+        role = self.require_access(actor_id, write=True)
+        if role not in {'owner', 'admin'}:
+            raise Forbidden('Администрирование доступно владельцу и назначенным администраторам.')
+        return role
 
     def claim_invite(self, actor_id: int, token: str) -> str:
         return self.repo.claim_access_invite(self.settings.owner_id, actor_id, token, self.now())
@@ -387,7 +397,10 @@ class BackendService:
             raise InvalidInput("Неизвестный часовой пояс.") from None
         business = self.repo.create_business(self.settings.owner_id, name, timezone, self.now())
         if not self.repo.business_role(self.settings.owner_id, actor_id, business.id):
-            self.repo.set_company_access(self.settings.owner_id, actor_id, business.id, 'operator', 'selected', self.now())
+            # Existing creation bootstrap: a scoped operator retains access to their new company.
+            # This is an internal grant after authorized creation, not arbitrary team management.
+            self.repo.set_company_access(self.settings.owner_id, actor_id, business.id, 'operator', 'selected',
+                                         self.now())
         return business
 
     def get_business(self, actor_id: int, business_id: str) -> Business:
@@ -404,28 +417,27 @@ class BackendService:
                 and self.repo.business_role(self.settings.owner_id, actor_id, b.id)]
 
     def company_team(self, actor_id: int, business_id: str) -> list[dict]:
-        if self.require_access(actor_id) != 'owner':
-            raise Forbidden('Командой управляет владелец пространства.')
+        self.require_admin(actor_id)
         self._business(actor_id, business_id, write=False)
         return self.repo.company_access(self.settings.owner_id, business_id)
 
     @actor_action
     def set_company_access(self, actor_id: int, business_id: str, member_id: int, role: str, scope: str):
         self.company_team(actor_id, business_id)
-        self.repo.set_company_access(self.settings.owner_id, member_id, business_id, role, scope, self.now())
+        self.repo.set_company_access(self.settings.owner_id, member_id, business_id, role, scope,
+                                     self.now(), performed_by=actor_id)
         return {'saved': True}
 
     @actor_action
     def invite_company_member(self, actor_id: int, business_id: str, role: str):
         self.company_team(actor_id, business_id)
         invite = self.repo.create_access_invite(self.settings.owner_id, role, 1, self.now()+timedelta(hours=24),
-                                                self.now(), business_id=business_id)
+                                                self.now(), business_id=business_id, actor_id=actor_id)
         return {'start_parameter': 'join_'+invite['token'], 'expires_at': invite['expires_at'], 'role': role}
 
     @actor_action
     def archive_business(self, actor_id: int, business_id: str, archived: bool, confirmation: str) -> Business:
-        if self.require_access(actor_id, write=True) != "owner":
-            raise Forbidden("Архивом компаний управляет владелец пространства.")
+        self.require_admin(actor_id)
         business = self._business(actor_id, business_id, write=False)
         if confirmation.strip() != business.name:
             raise InvalidInput("Введите точное название компании для подтверждения.")

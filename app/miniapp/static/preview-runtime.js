@@ -50,7 +50,7 @@ function api(url, method, body, dayKey) {
       result[post.status] = (result[post.status] || 0) + 1;
       return result;
     }, {total: posts.length});
-    return {access: {role: "owner", can_write: true}, businesses: demoWorkspaces.map(({business: b}) => ({id: b.id, name: b.name})),
+    return {access: {role: "owner", can_write: true, can_admin: true}, businesses: demoWorkspaces.map(({business: b}) => ({id: b.id, name: b.name})),
       business, sources, counts, posts: posts.slice(0, 6), upcoming: posts.filter(p => p.status === "approved" && p.scheduled_at).sort((a,b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at))[0]};
   }
   if (pathname === "/business" && method === "POST") {

@@ -56,7 +56,7 @@ async def test_reviewer_reads_workspace_posts_calendar_history_reports_and_png(m
         else:
             await response.json()
     state = await (await mini.client.get("/mini/api/state", headers=auth)).json()
-    assert state["access"] == {"role": "reviewer", "can_write": False}
+    assert state["access"] == {"role": "reviewer", "can_write": False, "can_admin": False}
     assert state["business"]["id"] == mini.business.id
     assert state["sources"]
     assert mini.service.ai_usage(OWNER) == before
@@ -130,7 +130,7 @@ async def test_operator_can_write_with_real_actor_and_owner_is_unchanged(mini):
     invite(mini.service, OPERATOR, "operator")
     auth = headers(mini.service, OPERATOR)
     state = await (await mini.client.get("/mini/api/state", headers=auth)).json()
-    assert state["access"] == {"role": "operator", "can_write": True}
+    assert state["access"] == {"role": "operator", "can_write": True, "can_admin": False}
     created = await mini.client.post("/mini/api/business", headers=auth, json={"name": "Operator workspace"})
     assert created.status == 201
     business_id = (await created.json())["id"]

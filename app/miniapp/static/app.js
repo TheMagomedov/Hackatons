@@ -18,8 +18,8 @@ const labels = {
   rejected: "Отклонён", delivery_unknown: "Проверьте доставку",
 };
 const editable = new Set(["review", "approved", "failed", "rejected"]);
-const views = new Set(["overview", "content", "work", "reports", "business"]);
-const viewTitles = {overview: "Главная", content: "Посты", work: "AI-диалог", reports: "Отчёты", business: "Бизнес"};
+const views = new Set(["overview", "content", "work", "reports", "business", "admin"]);
+const viewTitles = {overview: "Главная", content: "Посты", work: "AI-диалог", reports: "Отчёты", business: "Бизнес", admin: "Администрирование"};
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
 const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -51,6 +51,12 @@ const formSaves = new WeakMap();
 let themeOverride = null;
 let dateFormatter;
 let dateTimezone;
+let adminController = null;
+
+function disposeAdmin() {
+  adminController?.destroy();
+  adminController = null;
+}
 
 function useTheme() {
   const theme = themeOverride || (insideTelegram ? telegram.colorScheme : "light");
@@ -84,6 +90,7 @@ function button(label, action, kind = "primary", glyph = "", attrs = "") {
 }
 function currentAccess() { return accessRules.resolve(state.access, demo); }
 function canWrite() { return currentAccess().can_write; }
+function canAdmin() { return currentAccess().can_admin; }
 function requireWrite() { accessRules.assertWrite(currentAccess()); }
 function applyAccess() {
   const access = currentAccess();
@@ -91,6 +98,11 @@ function applyAccess() {
   const banner = $("#access-banner");
   banner.hidden = access.can_write;
   $("#access-label").textContent = access.role === "reviewer" ? "Наблюдатель" : "Только просмотр";
+  document.querySelectorAll("[data-admin-entry]").forEach(entry => {
+    entry.hidden = !access.can_admin;
+    entry.disabled = !access.can_admin;
+  });
+  document.body.dataset.adminAccess = access.can_admin ? "allowed" : "denied";
   accessRules.apply(root, access);
   accessRules.apply(dialogBody, access);
 }
@@ -143,7 +155,12 @@ function apiTimeout(url, method) {
 async function api(url, body) {
   const method = body ? "POST" : "GET";
   accessRules.assertRequest(currentAccess(), method);
-  if (demo) { const result = preview.api(url, method, body, dayKey); if (method === "POST") persistDemo(); return result; }
+  if (demo) {
+    if (window.TirazhAdminPreview?.handles(url, method, view)) return window.TirazhAdminPreview.api(url, method, body, preview, dayKey);
+    const result = preview.api(url, method, body, dayKey);
+    if (method === "POST") persistDemo();
+    return result;
+  }
   if (!session.authenticated()) throw new Error(session.error() || "Не получены данные входа Telegram или ВК. Закройте студию и откройте её заново из меню бота.");
   const response = await request("./api" + url, {
       method, headers: {...session.headers(),
@@ -154,7 +171,9 @@ async function api(url, body) {
     });
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
-    throw new Error(error.error || "Сервис временно недоступен.");
+    const failure = new Error(error.error || "Сервис временно недоступен.");
+    failure.status = response.status;
+    throw failure;
   }
   return response.json().catch(() => { throw new Error("Приложение вернуло неожиданный ответ. Возможно, ссылка на студию устарела."); });
 }
@@ -551,7 +570,7 @@ function businessView() {
     + '</section><section class="panel business-panel"><h2>Канал</h2><p>'
     + safe(b.channel_title || b.channel_id || "Канал пока не подключён.") + '</p>'
     + button(b.channel_id ? "Изменить канал" : "Подключить канал", "channel", "secondary", "telegram")
-    + '</section>' + (currentAccess().role === "owner" ? '<section class="panel business-panel"><h2>API для интеграций</h2><p>Ключ даёт доступ только к этой компании. Генерация создаёт черновики; согласование выполняется в студии.</p>' + button('Управлять API-ключами', 'api-keys', 'secondary') + button('Лимит AI компании', 'company-ai-limit', 'secondary') + '</section><section class="panel business-panel"><h2>Команда и доступ</h2><p>Настройте права участников отдельно для этой компании.</p>' + button('Управлять доступом', 'company-team', 'secondary') + button('Пригласить участника', 'company-invite', 'secondary') + '</section><section class="panel business-panel"><h2>Архив компании</h2><p>Скрыть компанию из списка и остановить подготовку и публикации. Данные сохранятся.</p>' + button("Перенести в архив", "archive-business", "secondary") + '</section>' : '') + '</div></div>';
+    + '</section>' + (canAdmin() ? '<section class="panel business-panel"><h2>API для интеграций</h2><p>Ключ даёт доступ только к этой компании. Генерация создаёт черновики; согласование выполняется в студии.</p>' + button('Управлять API-ключами', 'api-keys', 'secondary') + button('Лимит AI компании', 'company-ai-limit', 'secondary') + '</section><section class="panel business-panel"><h2>Команда и доступ</h2><p>Настройте права участников отдельно для этой компании. Администраторы имеют доступ ко всей студии.</p>' + button('Управлять доступом', 'company-team', 'secondary') + button('Пригласить участника', 'company-invite', 'secondary') + '</section><section class="panel business-panel"><h2>Архив компании</h2><p>Скрыть компанию из списка и остановить подготовку и публикации. Данные сохранятся.</p>' + button("Перенести в архив", "archive-business", "secondary") + '</section>' : '') + '</div></div>';
 }
 let marketingSelection = null;
 const marketingHistory = new Map();
@@ -612,42 +631,64 @@ function showMarketing(doc) {
     +button('Скачать материал','download-marketing','secondary'));
 }
 function updateNavigation() {
-  document.querySelectorAll("nav [data-view]").forEach((button) => {
+  document.querySelectorAll("nav [data-view], [data-admin-entry]").forEach((button) => {
     if (button.dataset.view === view) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
   syncBackButton();
 }
 function showPageState(error = null) {
+  disposeAdmin();
   updateNavigation();
   root.setAttribute("aria-busy", error ? "false" : "true");
   root.dataset.screen = error ? "error" : "loading";
   root.dataset.business = "";
   root.dataset.requestedScreen = view;
-  const company = state.businesses.find(entry => entry.id === businessId)?.name || "Контент-студия";
+  const company = view === "admin" ? "Рабочее пространство" : state.businesses.find(entry => entry.id === businessId)?.name || "Контент-студия";
   const message = error ? '<section class="notice navigation-error" role="alert"><h2>Раздел не загрузился</h2><p>'
     + safe(error.message) + '</p>' + (!demo ? '<p>Если связь не восстанавливается, закройте студию, отправьте боту <strong>/menu</strong> и откройте её по новой кнопке. Старая ссылка могла перестать работать.</p>' : '')
     + button("Повторить загрузку", "refresh", "primary", "refresh") + '</section>'
     : '<div class="loading" role="status"><span class="spinner" aria-hidden="true"></span>Загружаем раздел…</div>'
       + '<p class="loading-hint">Можно перейти в другой раздел, пока идёт загрузка.</p>';
-  root.innerHTML = headline(company, viewTitles[view], error ? "" : "Получаем актуальные данные компании.") + message;
+  root.innerHTML = headline(company, viewTitles[view], error ? "" : view === "admin" ? "Проверяем права и загружаем управление." : "Получаем актуальные данные компании.") + message;
   applyAccess();
 }
 function render() {
+  disposeAdmin();
   const b = state.business;
   workspace.replaceChildren(...state.businesses.map((entry) => new Option(entry.name, entry.id)));
-  workspace.disabled = !b;
+  workspace.disabled = !b || view === "admin";
   if (!b) workspace.append(new Option("Нет бизнеса", ""));
   else workspace.value = b.id;
   updateNavigation();
   root.setAttribute("aria-busy", "false");
-  root.dataset.business = b?.id || "";
+  root.dataset.business = view === "admin" ? "" : b?.id || "";
   delete root.dataset.requestedScreen;
-  const nextScreen = b ? view : "empty";
+  const nextScreen = view === "admin" ? "admin" : b ? view : "empty";
   const screenChanged = root.dataset.screen !== nextScreen;
   root.dataset.screen = nextScreen;
   syncBackButton();
-  if (!b) {
+  if (view === "admin") {
+    if (!canAdmin()) {
+      root.innerHTML = headline("Рабочее пространство", "Доступ ограничен", "Администрирование доступно владельцу и назначенным администраторам. Войдите через бота под аккаунтом с такими правами.")
+        + '<button class="button secondary" type="button" data-view="overview">Вернуться в студию</button>';
+    } else if (!window.TirazhAdmin) {
+      root.innerHTML = headline("Рабочее пространство", "Панель не загрузилась", "Обновите страницу. Если ошибка повторится, проверьте, что обновлены все файлы админ-панели.")
+        + button("Повторить загрузку", "refresh", "secondary");
+    } else {
+      adminController = window.TirazhAdmin.mount(root, {
+        api, toast: notify, demo, isOwner: canAdmin(), role: currentAccess().role,
+        navigate: async (next, selectedId = "") => {
+          if (!views.has(next) || next === "admin") return;
+          ++postRequest;
+          dialog.close();
+          businessId = selectedId;
+          searchQuery = ""; calendarMonth = ""; selectedDay = "";
+          return navigate(next);
+        },
+      });
+    }
+  } else if (!b) {
     root.innerHTML = !canWrite() ? headline("Рабочее пространство", "Пока нет материалов", "Команда ещё не добавила компанию для просмотра.")
       : headline("Первый шаг", "Создайте бизнес", "Добавьте карточку, чтобы начать работу с контентом.")
       + '<div class="empty">Понадобятся описание бизнеса и канал Telegram.<br>'
@@ -671,7 +712,11 @@ async function loadPage({transition = false} = {}) {
   const screen = view;
   const current = () => epoch === pageRequest && id === businessId && screen === view;
   if (transition) showPageState();
-  if (!id) { render(); return true; }
+  if (!id || screen === "admin") {
+    render();
+    await adminController?.ready;
+    return current();
+  }
   try {
     if (screen === "content") {
       if (contentLayout === "calendar") {
@@ -721,6 +766,11 @@ async function refresh({transition = false} = {}) {
 }
 async function navigate(next, filter = "") {
   if (!views.has(next)) return;
+  if (next === "admin" && !canAdmin()) {
+    notify("Администрирование доступно владельцу и назначенным администраторам.");
+    session.navigateHash(view);
+    return false;
+  }
   view = next;
   statusFilter = filter;
   selectionFeedback();
@@ -1045,9 +1095,11 @@ document.addEventListener("click", async (event) => {
       const url=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
       const link=document.createElement('a');link.href=url;link.download='marketing-'+d.kind+'.txt';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     } else if (action === 'company-ai-limit') {
-      const usage=await api('/business/'+path(businessId)+'/ai-limit');
+      const targetBusiness = businessId, targetPage = pageRequest;
+      const usage=await api('/business/'+path(targetBusiness)+'/ai-limit');
+      if (targetBusiness !== businessId || targetPage !== pageRequest) return;
       openForm('company-ai-limit','Лимит AI компании','Сегодня: '+usage.used_today+' операций. Сутки UTC. Это количество действий, не денежная стоимость. 0 останавливает новые AI-вызовы, пустое поле оставляет общий лимит.',
-        '<label class="form-row"><span>Операций в сутки</span><input type="number" name="limit" min="0" max="10000" value="'+(usage.daily_limit??'')+'"></label>','Сохранить лимит');
+        '<label class="form-row"><span>Операций в сутки</span><input type="number" name="limit" min="0" max="10000" value="'+(usage.daily_limit??'')+'"></label>','Сохранить лимит',targetBusiness);
     } else if (action === 'api-keys') {
       const result=await api('/business/'+path(businessId)+'/api-keys');
       showDialog(dialogHeading('API-ключи компании', 'Доступ только к выбранной компании. Ключи показываются один раз; их можно отозвать.')
@@ -1211,18 +1263,21 @@ document.addEventListener("click", async (event) => {
       openForm('company-invite', 'Пригласить в эту компанию', 'Одноразовое приглашение действует 24 часа. Новый участник получит доступ только к выбранной компании.',
         '<label class="form-row"><span>Роль</span><select name="role"><option value="reviewer">Наблюдатель</option><option value="operator">Оператор</option></select></label>', 'Создать приглашение');
     } else if (action === 'company-team') {
-      const result = await api('/business/' + path(businessId) + '/team');
-      if (!result.items.length) { notify('Участники появятся после принятия приглашений в команду.'); return; }
-      openForm('company-team', 'Доступ к компании', '«Только назначенные» закрывает остальные компании, кроме ранее назначенных. Изменение прав отменяет прежние согласования участника.',
-        '<label class="form-row"><span>Участник (Telegram ID)</span><select name="actor_id">' + result.items.map(m => '<option value="'+m.actor_id+'">'+m.actor_id+' · '+safe(m.workspace_role)+' · '+safe(m.scope)+' · '+safe(m.role)+'</option>').join('') + '</select></label>'
+      const targetBusiness = businessId, targetPage = pageRequest;
+      const result = await api('/business/' + path(targetBusiness) + '/team');
+      if (targetBusiness !== businessId || targetPage !== pageRequest) return;
+      const members = result.items.filter(member => !['owner', 'admin'].includes(member.workspace_role) && !['owner', 'admin'].includes(member.role));
+      if (!members.length) { notify('Нет участников для ограничения по компаниям. Владелец и администраторы имеют доступ ко всей студии.'); return; }
+      openForm('company-team', 'Доступ к компании', '«Только назначенные» закрывает остальные компании, кроме ранее назначенных. Изменение прав отменяет прежние согласования участника. Права администраторов меняются в разделе «Команда» админ-панели.',
+        '<label class="form-row"><span>Участник (Telegram ID)</span><select name="actor_id">' + members.map(m => '<option value="'+m.actor_id+'">'+m.actor_id+' · '+safe(m.workspace_role)+' · '+safe(m.scope)+' · '+safe(m.role)+'</option>').join('') + '</select></label>'
         + '<label class="form-row"><span>Область доступа</span><select name="scope"><option value="selected">Только назначенные компании</option><option value="all">Все компании, кроме явно закрытых</option></select></label>'
-        + '<label class="form-row"><span>Эта компания</span><select name="role"><option value="reviewer">Только просмотр</option><option value="operator">Редактирование и согласование</option><option value="none">Нет доступа</option></select></label>', 'Сохранить права');
+        + '<label class="form-row"><span>Эта компания</span><select name="role"><option value="reviewer">Только просмотр</option><option value="operator">Редактирование и согласование</option><option value="none">Нет доступа</option></select></label>', 'Сохранить права',targetBusiness);
     } else if (action === "business-archive") {
       if (demo) throw new Error("Архив доступен в рабочей студии.");
       const result = await api("/business-archive");
       showDialog(dialogHeading("Архив компаний", "После восстановления публикации остаются на паузе, автоподготовка отключена.")
         + result.items.map(b => '<p><strong>' + safe(b.name) + '</strong></p>'
-          + (currentAccess().role === "owner" ? button("Восстановить", "restore-business", "secondary", "", 'data-id="'+safe(b.id)+'" data-name="'+safe(b.name)+'"') : '')).join('')
+          + (canAdmin() ? button("Восстановить", "restore-business", "secondary", "", 'data-id="'+safe(b.id)+'" data-name="'+safe(b.name)+'"') : '')).join('')
         + (!result.items.length ? '<p>Архив пуст.</p>' : '') + button("Закрыть", "close", "secondary"));
     } else if (action === "archive-business" || action === "restore-business") {
       const restoring = action === "restore-business", name = restoring ? control.dataset.name : state.business.name;
@@ -1615,6 +1670,7 @@ document.addEventListener("input", event => {
   if (form && !form.querySelector('button[type="submit"]')?.disabled) delete form.dataset.requestId;
 });
 workspace.addEventListener("change", async () => {
+  if (view === "admin") return;
   ++postRequest;
   dialog.close();
   businessId = workspace.value;
@@ -1622,9 +1678,14 @@ workspace.addEventListener("change", async () => {
   try { await refresh({transition: true}); } catch (error) { announceError(error); }
 });
 window.addEventListener("pagehide", () => {
+  disposeAdmin();
   for (const pending of imageUrls.values()) void pending.then((url) => { if (url) URL.revokeObjectURL(url); });
   imageUrls.clear();
   imageTypes.clear();
+});
+window.addEventListener("hashchange", () => {
+  const next = location.hash.slice(1);
+  if (views.has(next) && next !== view) void navigate(next).catch(announceError);
 });
 dialog.addEventListener("close", () => { ++postRequest; syncBackButton(); if (manualPreviewUrl) { URL.revokeObjectURL(manualPreviewUrl); manualPreviewUrl = null; } });
 let attachedBridge = null;

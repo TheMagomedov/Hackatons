@@ -12,11 +12,13 @@
   <link rel="stylesheet" href="./overview.css">
   <link rel="stylesheet" href="./calendar.css">
   <link rel="stylesheet" href="./brand.css">
+  <link rel="stylesheet" href="./admin.css">
   <!-- TELEGRAM_BRIDGE -->
   <script src="./session.js" defer></script>
   <!-- PREVIEW_RUNTIME -->
   <script src="./transport.js" defer></script>
   <script src="./access.js" defer></script>
+  <script src="./admin.js" defer></script>
   <script src="./app.js" defer></script>
 </head>
 <body data-mode="preview">
@@ -26,6 +28,7 @@
     <symbol id="i-posts" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></symbol>
     <symbol id="i-report" viewBox="0 0 24 24"><path d="M4 4v15h16M8 15v-4m4 4V8m4 7V5"/></symbol>
     <symbol id="i-business" viewBox="0 0 24 24"><rect x="3.5" y="7" width="17" height="13" rx="2"/><path d="M8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2M4 12a19 19 0 0 0 16 0m-8 1v3"/></symbol>
+    <symbol id="i-admin" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9S4 17 4 12V6l8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -64,6 +67,9 @@
           <select id="workspace" aria-label="Выбрать бизнес"></select>
           <svg class="icon chevron"><use href="#i-down"></use></svg>
         </label>
+        <button class="icon-button admin-entry" data-view="admin" data-admin-entry hidden aria-label="Администрирование" title="Администрирование">
+          <svg class="icon" aria-hidden="true"><use href="#i-admin"></use></svg>
+        </button>
         <button class="icon-button theme-button" data-action="theme" aria-label="Сменить тему">
           <svg class="icon"><use href="#i-theme"></use></svg>
         </button>
