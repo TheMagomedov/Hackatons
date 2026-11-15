@@ -292,4 +292,4 @@ git switch -c codex/ai-content
 
 Добавлены текстовые посты, история версий, архив галереи, расширенное автосохранение, ключи интеграций и квоты компаний. [API для своего бота](docs/INTEGRATION_API.md). [DOCX, OCR и семантический RAG](docs/RAG.md). [Проверки и точные ограничения](docs/RELEASE_PROGRESS.md).
 
-Актуальная презентация: [PowerPoint](outputs/Salavatsteklo-product-release.pptx), [PDF](outputs/Salavatsteklo-product-release.pdf).
+Презентация проекта: [Открыть презентацию в Google Slides](https://docs.google.com/presentation/d/1rj_by_nIHxd0298AkbsldAHZfupKFfsn/edit?usp=sharing&ouid=114948911518714343090&rtpof=true&sd=true).
