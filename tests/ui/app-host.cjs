@@ -64,6 +64,7 @@ async function application(access = {role:'reviewer',can_write:false}, preview =
   if (options.sdk === false) delete window.Telegram;
   if (options.nativeBridge) window.TelegramWebviewProxy = options.nativeBridge;
   if (options.admin) window.TirazhAdmin = options.admin;
+  if (options.studio) window.TirazhStudio = options.studio;
   const location = {hash:options.hash || '',reloads:0,reload() { this.reloads++; }};
   const timers=new Map(); let timerId=0;
   const context = vm.createContext({window,document,location,history:{replaceState(_state,_unused,hash) { location.hash=hash; }},
@@ -76,6 +77,7 @@ async function application(access = {role:'reviewer',can_write:false}, preview =
   if (preview) {
     vm.runInContext(fs.readFileSync(path.join(staticDir,'preview-runtime.js'),'utf8'),context);
     vm.runInContext(fs.readFileSync(path.join(staticDir,'admin-preview.js'),'utf8'),context);
+    vm.runInContext(fs.readFileSync(path.join(staticDir,'studio-preview.js'),'utf8'),context);
   }
   vm.runInContext(fs.readFileSync(path.join(staticDir,'app.js'),'utf8'),context);
   await tick();

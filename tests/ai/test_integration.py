@@ -121,7 +121,7 @@ async def test_ai_backend_preparation_and_revision(tmp_path):
         assert revised.revision > approved.revision
         assert service.get_post(1, revised.id).revision == revised.revision
         assert revised.status == PostStatus.REVIEW and revised.approved_revision is None
-        assert revised.text == "На завтрак — сырники и фильтр-кофе."
+        assert revised.text == "☕ На завтрак — сырники и фильтр-кофе."
         assert publisher.sent == []
     finally:
         await ai.close()

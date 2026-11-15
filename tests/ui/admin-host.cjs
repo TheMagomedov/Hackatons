@@ -163,4 +163,4 @@ function adminHost(options = {}) {
   };
 }
 
-module.exports = {adminHost,dispatch,deferred,tick};
+module.exports = {adminHost,dom,dispatch,deferred,tick};

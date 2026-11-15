@@ -250,6 +250,11 @@ def restore_data(backup_dir: str | Path, destination: str | Path) -> dict:
             with repo._transaction() as conn:
                 conn.execute('UPDATE api_keys SET revoked_at=? WHERE revoked_at IS NULL', (now.isoformat(),))
                 conn.execute('DELETE FROM api_key_rate')
+                # A restored snapshot must not revive a browser connection that
+                # was revoked on the original host after the backup was taken.
+                conn.execute('UPDATE studio_devices SET revoked_at=? WHERE revoked_at IS NULL', (now.isoformat(),))
+                conn.execute('DELETE FROM studio_pairings')
+                conn.execute('DELETE FROM studio_rate')
             cancelled = 0
             approvals_cleared = 0
             for business in repo.list_businesses():

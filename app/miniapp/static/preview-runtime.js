@@ -83,9 +83,9 @@ function api(url, method, body, dayKey) {
       items: posts.filter(post => post.scheduled_at && dayKey(post.scheduled_at, business.timezone).startsWith(params.get("month"))),
       unscheduled_count: posts.filter(post => !post.scheduled_at).length};
     if (parts[2] === "draft") {
-      if (!business.profile_confirmed || !business.channel_id) throw new Error("Подтвердите профиль и подключите канал.");
+      if (!business.profile_confirmed) throw new Error("Подтвердите профиль компании.");
       const asset = demoAssets.get(body.image_asset_id);
-      if (!asset || asset.business_id !== business.id) throw new Error("Добавьте изображение этой компании.");
+      if (body.image_asset_id && (!asset || asset.business_id !== business.id)) throw new Error("Добавьте изображение этой компании.");
       const post = {id: crypto.randomUUID(), business_id: business.id, channel_id: business.channel_id,
         profile_version: business.profile_version, used_source_ids: body.source_ids || [], warnings: ["Создано вручную: проверьте факты перед публикацией."],
         text: body.text, image_asset_id: body.image_asset_id, revision: 1, status: "review", is_demo: true,
@@ -135,7 +135,7 @@ function api(url, method, body, dayKey) {
     }
     if (parts[2] === "prepare") {
       const id = crypto.randomUUID();
-      if (!business.profile_confirmed || !business.channel_id) throw new Error("Сначала подтвердите профиль и подключите канал.");
+      if (!business.profile_confirmed) throw new Error("Сначала подтвердите профиль компании.");
       posts.unshift({id, business_id: business.id, channel_id: business.channel_id, profile_version: business.profile_version,
         used_source_ids: sources.map(s => s.id), warnings: [], text: "Демонстрационный черновик\n" + body.request,
         status: "review", art: "pattern-1", revision: 1, created_at: new Date().toISOString()});
@@ -154,6 +154,18 @@ function api(url, method, body, dayKey) {
     const post = demoWorkspaces.flatMap((w) => w.posts).find((p) => p.id === parts[1]);
     if (!post) throw new Error("Пост не найден.");
     if (method === "POST") {
+      if (parts[2] === "publish-now") {
+        const business = demoWorkspaces.find(w => w.business.id === post.business_id).business;
+        if (post.demo_publish_revision === body.revision && ['approved', 'publishing', 'published'].includes(post.status)) return post;
+        if (body.revision !== post.revision) throw new Error("Откройте актуальную версию.");
+        if (!['review', 'approved'].includes(post.status)) throw new Error("Этот пост нельзя отправить сейчас.");
+        if (!business.channel_id || post.channel_id !== business.channel_id) throw new Error("Подключите канал и привяжите к нему черновик.");
+        if (!business.profile_confirmed || business.profile_version !== post.profile_version) throw new Error("Проверьте актуальный профиль компании.");
+        if (business.publications_paused) throw new Error("Возобновите публикации компании перед отправкой.");
+        post.demo_publish_revision = post.revision;
+        Object.assign(post, {revision: post.revision + 1, status: 'published', scheduled_at: new Date().toISOString(), published_at: new Date().toISOString(), is_demo: true});
+        return post;
+      }
       if (body.revision !== post.revision) throw new Error("Откройте актуальную версию.");
       if (parts[2] === "edit") {
         if (body.scheduled_at && new Date(body.scheduled_at) <= new Date()) {
@@ -187,6 +199,17 @@ return Object.freeze({
   storageIssue: restoredDemo.issue,
   asset: id => demoAssets.get(id),
   addAsset(asset) { demoAssets.set(asset.id, asset); },
+  addStudioPosts(businessId, drafts) {
+    const entry = demoWorkspaces.find(w => w.business.id === businessId);
+    if (!entry) throw new Error('Компания не найдена.');
+    if (!entry.business.profile_confirmed) throw new Error('Подтвердите профиль компании.');
+    const posts = drafts.map(text => ({id: crypto.randomUUID(), business_id: businessId, text,
+      revision: 1, status: 'review', channel_id: entry.business.channel_id, profile_version: entry.business.profile_version,
+      used_source_ids: [], warnings: ['Демонстрационный текст. AI и проверка фактов не запускались.'],
+      image_asset_id: null, content_origin: 'generated', created_at: new Date().toISOString(), is_demo: true}));
+    entry.posts.unshift(...posts);
+    return posts;
+  },
   addPdf(businessId, name) {
     const entry = demoWorkspaces.find(w => w.business.id === businessId);
     if (!entry) throw new Error("Компания не найдена.");

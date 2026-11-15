@@ -40,8 +40,9 @@ from app.storage.access import AccessRepository
 from app.storage.admin import AdminRepository
 from app.storage.api_keys import APIKeyRepository
 from app.storage.campaigns import CampaignRepository
+from app.studio.storage import StudioRepository
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 MAX_NOTIFICATION_ATTEMPTS = 5
 
 
@@ -63,7 +64,7 @@ def _new_id() -> str:
     return str(uuid4())
 
 
-class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRepository):
+class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRepository, StudioRepository):
     def __init__(self, db_path: str | Path):
         self.db_path = str(db_path)
         self._uri = self.db_path == ":memory:"
@@ -157,6 +158,9 @@ class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRe
                 version = 7
             if version == 7:
                 self.initialize_campaigns(conn)
+                version = 8
+            if version == 8:
+                self.initialize_studio(conn)
                 conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
                 return
             if version != 0:
@@ -192,6 +196,7 @@ class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRe
             self._migrate_v5_to_v6(conn)
             self._migrate_v6_to_v7(conn)
             self.initialize_campaigns(conn)
+            self.initialize_studio(conn)
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @staticmethod
@@ -1237,6 +1242,64 @@ class Repository(AccessRepository, APIKeyRepository, CampaignRepository, AdminRe
             )
             self._save_post(conn, new, previous_revision=post.revision, previous_status=post.status)
             self._audit(conn, "post", post.id, "approved", now, revision=post.revision, actor_id=actor_id)
+            return new
+
+    def approve_post_now(self, post_id: str, expected_revision: int, actor_id: int, now: datetime) -> PostView:
+        """Approve the reviewed content for immediate delivery, atomically and once.
+
+        The schedule change creates an immutable revision. A repeated request for
+        the reviewed revision returns its existing result, including an unknown
+        delivery, and can never put it back into the sending queue.
+        """
+        now = _utc(now)
+        if type(expected_revision) is not int or expected_revision <= 0:
+            raise InvalidInput("Номер версии должен быть положительным целым числом")
+        with self._transaction() as conn:
+            post = self._post(conn, post_id)
+            business = self._business(conn, post.business_id)
+            if not self._may_operate(conn, business.owner_id, actor_id, business.id):
+                raise Forbidden("Публиковать может только участник с правом редактирования компании")
+            receipt = conn.execute(
+                "SELECT details FROM audit WHERE entity_type='post' AND entity_id=? "
+                "AND action='publish_now_approved' ORDER BY id DESC LIMIT 1", (post.id,),
+            ).fetchone()
+            details = json.loads(receipt["details"]) if receipt else {}
+            if (details.get("revision") == post.revision
+                    and expected_revision in {details.get("reviewed_revision"), post.revision}
+                    and post.approved_revision == post.revision
+                    and post.status in {PostStatus.APPROVED, PostStatus.PUBLISHING, PostStatus.PUBLISHED,
+                                        PostStatus.FAILED, PostStatus.DELIVERY_UNKNOWN}
+                    and self._approval_allowed(conn, business.owner_id, post)):
+                return post
+            self._check_revision(post, expected_revision)
+            if business.archived:
+                raise Conflict("Компания в архиве. Сначала восстановите её.")
+            if business.publications_paused:
+                raise Conflict("Публикации приостановлены. Возобновите их в настройках компании.")
+            if not business.channel_id or post.channel_id != business.channel_id:
+                raise Conflict("Канал изменился или не выбран. Обновите предпросмотр поста.")
+            if (business.profile is None or not business.profile_confirmed
+                    or post.profile_version != business.profile_version):
+                raise Conflict("Проверьте пост по актуальному подтверждённому профилю компании.")
+            if post.status not in {PostStatus.REVIEW, PostStatus.APPROVED}:
+                raise Conflict("Публикация уже отправляется, отправлена или требует новой проверки.")
+            new = post.model_copy(update={
+                "revision": post.revision + 1,
+                "scheduled_at": now,
+                "status": PostStatus.APPROVED,
+                "approved_revision": post.revision + 1,
+                "approved_by": actor_id,
+                "updated_at": now,
+                "last_error": None,
+            })
+            self._save_post(conn, new, previous_revision=post.revision, previous_status=post.status)
+            conn.execute(
+                "INSERT INTO post_revisions(post_id,revision,data,created_at) VALUES (?,?,?,?)",
+                (new.id, new.revision, _dump(new), _stamp(now)),
+            )
+            self._audit(conn, "post", post.id, "approved", now, revision=new.revision, actor_id=actor_id)
+            self._audit(conn, "post", post.id, "publish_now_approved", now,
+                        reviewed_revision=post.revision, revision=new.revision, actor_id=actor_id)
             return new
 
     def reject_post(self, post_id: str, expected_revision: int, now: datetime) -> PostView:

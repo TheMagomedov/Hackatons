@@ -18,8 +18,8 @@ const labels = {
   rejected: "Отклонён", delivery_unknown: "Проверьте доставку",
 };
 const editable = new Set(["review", "approved", "failed", "rejected"]);
-const views = new Set(["overview", "content", "work", "reports", "business", "admin"]);
-const viewTitles = {overview: "Главная", content: "Посты", work: "AI-диалог", reports: "Отчёты", business: "Бизнес", admin: "Администрирование"};
+const views = new Set(["overview", "content", "work", "reports", "business", "admin", "studio"]);
+const viewTitles = {overview: "Главная", content: "Посты", work: "AI-диалог", reports: "Отчёты", business: "Бизнес", admin: "Администрирование", studio: "Материалы и кампании"};
 const icon = (name) => '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
 const safe = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -52,11 +52,18 @@ let themeOverride = null;
 let dateFormatter;
 let dateTimezone;
 let adminController = null;
+let studioController = null;
+let passportController = null;
+let dialogVersion = 0;
+let postReview = null;
+const publishingReviews = new Set();
 
 function disposeAdmin() {
   adminController?.destroy();
   adminController = null;
 }
+function disposeStudio() { studioController?.destroy(); studioController = null; }
+function disposePassport() { passportController?.destroy(); passportController = null; postReview = null; }
 
 function useTheme() {
   const theme = themeOverride || (insideTelegram ? telegram.colorScheme : "light");
@@ -156,6 +163,11 @@ async function api(url, body) {
   const method = body ? "POST" : "GET";
   accessRules.assertRequest(currentAccess(), method);
   if (demo) {
+    if (window.TirazhStudioPreview?.handles(url)) {
+      const result = window.TirazhStudioPreview.api(url, method, body, preview, dayKey);
+      if (method === 'POST') persistDemo();
+      return result;
+    }
     if (window.TirazhAdminPreview?.handles(url, method, view)) return window.TirazhAdminPreview.api(url, method, body, preview, dayKey);
     const result = preview.api(url, method, body, dayKey);
     if (method === "POST") persistDemo();
@@ -337,6 +349,7 @@ function overview() {
     + '<p class="approval-note">' + icon("check") + 'Каждый пост выходит только после вашего согласования.</p></div>'
     + pressArt("draft", "workspace-illustration") + '</section>'
     + visualStudioCard()
+    + studioEntryCard()
     + (!ready && canWrite() ? setupProgress() : '')
     + '<div class="dashboard-metrics">' + editorialStatuses.map(([status, label, glyph]) =>
       '<button class="metric-card panel" data-action="filter" data-status="' + status + '"><span class="metric-heading">'
@@ -550,6 +563,7 @@ function businessView() {
   const profile = b.profile;
   return headline("Настройки", b.name, "Источники, профиль и Telegram-канал.",
     button("Новый бизнес", "new-business", "secondary", "plus") + button("Архив компаний", "business-archive", "secondary"))
+    + studioEntryCard()
     + '<div class="business-layout"><section class="panel business-panel"><h2>Профиль</h2>'
     + '<p>' + safe(profile?.description || "Добавьте материалы и соберите профиль бизнеса.") + '</p>'
     + (profile ? '<p><strong>Стиль:</strong> ' + safe(profile.tone) + '</p><p>'
@@ -639,6 +653,7 @@ function updateNavigation() {
 }
 function showPageState(error = null) {
   disposeAdmin();
+  disposeStudio();
   updateNavigation();
   root.setAttribute("aria-busy", error ? "false" : "true");
   root.dataset.screen = error ? "error" : "loading";
@@ -655,6 +670,7 @@ function showPageState(error = null) {
 }
 function render() {
   disposeAdmin();
+  disposeStudio();
   const b = state.business;
   workspace.replaceChildren(...state.businesses.map((entry) => new Option(entry.name, entry.id)));
   workspace.disabled = !b || view === "admin";
@@ -693,6 +709,12 @@ function render() {
       : headline("Первый шаг", "Создайте бизнес", "Добавьте карточку, чтобы начать работу с контентом.")
       + '<div class="empty">Понадобятся описание бизнеса и канал Telegram.<br>'
       + button("Создать бизнес", "new-business", "primary", "plus") + button("Архив компаний", "business-archive", "secondary") + '</div>';
+  } else if (view === 'studio') {
+    if (!window.TirazhStudio) root.innerHTML = headline(b.name, 'Студия не загрузилась', 'Обновите страницу и проверьте, что все файлы новой версии установлены.') + button('Обновить', 'refresh', 'secondary');
+    else studioController = window.TirazhStudio.mount(root, {
+      api, navigate, toast: notify, demo, canWrite: canWrite(), canAdmin: canAdmin(), business: b, sources: state.sources,
+      openPost: openStudioPost, openAsset: openStudioAsset,
+    });
   } else {
     root.innerHTML = {overview, content: contentView, work: workView, reports: reportView, business: businessView}[view]();
   }
@@ -712,9 +734,10 @@ async function loadPage({transition = false} = {}) {
   const screen = view;
   const current = () => epoch === pageRequest && id === businessId && screen === view;
   if (transition) showPageState();
-  if (!id || screen === "admin") {
+  if (!id || screen === "admin" || screen === 'studio') {
     render();
     await adminController?.ready;
+    await studioController?.ready;
     return current();
   }
   try {
@@ -772,6 +795,9 @@ async function navigate(next, filter = "") {
     return false;
   }
   view = next;
+  ++postRequest;
+  dialog.close();
+  disposePassport();
   statusFilter = filter;
   selectionFeedback();
   session.navigateHash(next);
@@ -780,6 +806,8 @@ async function navigate(next, filter = "") {
   if (!await refresh({transition: true})) return;
 }
 function showDialog(html) {
+  ++dialogVersion;
+  disposePassport();
   dialogBody.innerHTML = html;
   accessRules.apply(dialogBody, currentAccess());
   if (!dialog.open) dialog.showModal();
@@ -794,12 +822,13 @@ function formField(label, name, kind, options = "") {
     : '<input name="' + name + '" type="' + kind + '" required ' + options + '>';
   return '<label class="form-row"><span>' + safe(label) + '</span>' + tag + '</label>';
 }
-function openForm(action, title, detail, fields, submit, id = businessId, revision = 0) {
+function openForm(action, title, detail, fields, submit, id = businessId, revision = 0, secondarySubmit = '') {
   requireWrite();
   showDialog(dialogHeading(title, detail) + '<form data-write data-form="' + action + '" data-id="' + safe(id)
     + '" data-revision="' + revision + '">' + fields
     + '<p class="form-error" id="form-error" role="alert"></p><div class="dialog-actions">'
     + '<button class="button primary" type="submit">' + safe(submit) + '</button>'
+    + (secondarySubmit ? '<button class="button secondary" type="submit" data-submit-intent="publish">' + safe(secondarySubmit) + '</button>' : '')
     + button("Отмена", "close", "secondary") + '</div></form>');
   const form = dialogBody.querySelector('form');
   if (!demo && ['manual-post','visual','manual-profile','source','prepare','automation'].includes(action)) attachFormSave(form);
@@ -863,15 +892,22 @@ function knowledgeResults(result) {
       + '</h3><p class="post-text">' + safe(hit.text) + '</p><details><summary>Ссылка на источник</summary><p>Источник: '
       + safe(hit.source_id) + '</p><p>Фрагмент: ' + safe(hit.chunk_id) + '</p></details></article>').join('');
 }
-function showPost(post) {
+function showPost(post, {publishNow = false} = {}) {
   if (post.business_id !== businessId) { notify("Пост относится к другой компании. Переключитесь на неё, чтобы продолжить."); return; }
   const attrs = 'data-id="' + safe(post.id) + '" data-revision="' + post.revision + '"';
   const staleProfile = post.profile_version !== state.business.profile_version;
   const staleChannel = post.channel_id !== state.business.channel_id;
   const canApprove = post.status === "review" && post.scheduled_at && new Date(post.scheduled_at) > new Date()
     && !staleProfile && !staleChannel;
+  const canPublishNow = canWrite() && ['review', 'approved'].includes(post.status) && Boolean(state.business.channel_id)
+    && !staleProfile && !staleChannel && state.business.profile_confirmed;
+  const confirmation = publishNow && canPublishNow;
   let actions = "";
-  if (editable.has(post.status)) {
+  if (confirmation) {
+    actions += button('Опубликовать сейчас · версия ' + post.revision, 'confirm-publish-now', 'primary', 'telegram', attrs + (post.image_asset_id ? ' disabled data-requires-image' : ''));
+    actions += button('Вернуться к проверке', 'open-post', 'secondary', '', attrs);
+  } else if (editable.has(post.status)) {
+    if (canPublishNow) actions += button('Опубликовать сейчас', 'review-publish-now', 'primary', 'telegram', attrs);
     if (canApprove) actions += button("Согласовать версию " + post.revision, "approve", "primary", "check", attrs + (demo || !post.image_asset_id ? "" : ' disabled data-requires-image'));
     actions += button("Текст и время", "edit-post", "secondary", "calendar", attrs);
     actions += button("Правка текста AI", "revise-text", "secondary", "spark", attrs);
@@ -882,27 +918,74 @@ function showPost(post) {
     if (["review", "approved"].includes(post.status)) actions += button("Отклонить", "reject", "secondary danger", "", attrs);
   }
   const text = !canWrite() ? accessRules.reason : canApprove ? "Согласование относится к этой версии: тексту, изображению, каналу и времени."
-    : post.status === "review" ? "Выберите будущее время и проверьте материал перед согласованием." : "Любая правка снимает прежнее согласование.";
+    : post.status === "review" ? "Проверьте материал и опубликуйте сейчас или выберите будущее время для согласования." : "Любая правка снимает прежнее согласование.";
   const link = /^https:\/\/t\.me\//.test(post.message_url || "")
     ? '<a class="text-button" target="_blank" rel="noopener noreferrer" href="' + safe(post.message_url)
       + '">Открыть публикацию ' + icon("arrow") + '</a>' : "";
-  showDialog(dialogHeading("Проверка публикации") + '<div class="publication-target">' + icon("telegram") + '<div><strong>Telegram · '
-    + safe(post.channel_id || 'Канал не выбран') + '</strong><span>' + safe(formatDate(post.scheduled_at)) + ' · '
+  showDialog(dialogHeading(confirmation ? 'Опубликовать сейчас?' : "Проверка публикации") + '<div class="publication-target">' + icon("telegram") + '<div><strong>Telegram · '
+    + safe(post.channel_id || 'Канал не выбран') + '</strong><span>' + (confirmation ? 'Сейчас' : safe(formatDate(post.scheduled_at))) + ' · '
     + safe(state.business.timezone) + '</span></div></div>' + postArt(post, "preview-art") + '<div class="post-details">'
     + statusLabel(post.status) + '<span class="date">Версия ' + post.revision + ' · Профиль v' + (post.profile_version ?? '—')
     + '</span>' + (post.content_origin === 'manual' ? '<span class="date">Создан вручную</span>' : '') + '</div><p class="post-text">' + safe(post.text) + '</p>'
+    + (confirmation ? '<div class="publish-now-summary"><strong>Проверяется версия ' + post.revision + '</strong>Вы согласуете показанные текст, изображение и канал на отправку сейчас. Прежнее время заменится текущим; появится новая версия с тем же содержимым. Результат отправки нужно дождаться отдельно.</div>' : '')
+    + (confirmation && state.business.publications_paused ? '<p class="notice">Публикации компании на паузе. Возобновите отправку в разделе «AI-диалог», затем вернитесь к проверке.</p>' : '')
     + (staleProfile ? '<div class="notice approval-warning">Профиль бизнеса изменился. Проверьте факты и обновите контекст перед согласованием.</div>' : '')
     + (staleChannel ? '<div class="notice approval-warning">Канал изменился. Создайте новый черновик для текущего канала.</div>' + (state.business.channel_id ? button('Привязать к текущему каналу', 'assign-channel', 'secondary', '', 'data-id="'+safe(post.id)+'" data-revision="'+post.revision+'"') : '') : '')
     + ((post.warnings || []).length ? '<div class="notice approval-warning"><strong>Перед публикацией</strong><ul>'
       + post.warnings.map(w => '<li>' + safe(w) + '</li>').join('') + '</ul></div>' : '')
     + '<details class="post-sources"><summary>Источники фактов · ' + (post.used_source_ids || []).length + '</summary><ul>'
     + (post.used_source_ids || []).map(id => '<li>' + safe(state.sources.find(s => s.id === id)?.name || id) + '</li>').join('') + '</ul></details>'
+    + '<div data-fact-passport></div>'
     + '<p class="dialog-desc">' + safe(post.last_error || text) + '</p>'
     + (post.status === 'delivery_unknown' ? '<div class="notice">Сначала проверьте канал и уточните доставку в Telegram-боте. Автоматического повтора нет.</div>' : '')
     + link + '<p class="form-error" id="form-error" role="alert"></p><div class="dialog-actions">'
+    + (['approved', 'publishing', 'published', 'failed', 'delivery_unknown'].includes(post.status) ? button('Обновить статус', 'open-post', 'secondary', 'refresh', attrs) : '')
     + button("История и сравнение версий", "post-revisions", "secondary", "", attrs)
     + (post.image_asset_id ? button("Скачать изображение", "download-image", "secondary", "image", demo ? "" : 'disabled data-requires-image') : "")
     + actions + '</div>');
+  postReview = {post: {...post}, id: post.id, revision: post.revision, business: businessId, version: dialogVersion, confirmation};
+  const passport = dialogBody.querySelector('[data-fact-passport]');
+  if (passport && window.TirazhStudio?.mountPassport) passportController = window.TirazhStudio.mountPassport(passport, {
+    api, businessId, post: {...post}, canWrite: canWrite(), demo, toast: notify,
+  });
+  if (demo && post.image_asset_id) {
+    const image = dialogBody.querySelector('.preview-art img'), version = dialogVersion;
+    const ready = () => {
+      if (!dialog.open || version !== dialogVersion || !reviewedImageReady(post)) return;
+      dialogBody.querySelectorAll('[data-requires-image]').forEach(control => {
+        if (!accessRules.requiresWrite(control.dataset.action) || canWrite()) control.disabled = false;
+      });
+    };
+    image?.addEventListener('load', ready, {once: true});
+    if (image?.decode) void image.decode().then(ready).catch(() => {});
+    ready();
+  }
+}
+function reviewedImageReady(post) {
+  if (!post.image_asset_id) return true;
+  const image = dialogBody.querySelector('.preview-art img');
+  return Boolean(image && image.naturalWidth > 0 && image.naturalHeight > 0 && image.complete !== false);
+}
+async function publishReviewedPost(id, revision) {
+  requireWrite();
+  const review = postReview;
+  if (!review?.confirmation || !dialog.open || review.version !== dialogVersion || review.business !== businessId
+      || review.id !== id || review.revision !== revision) throw new Error('Откройте проверку актуальной версии поста.');
+  if (!reviewedImageReady(review.post)) throw new Error('Дождитесь загрузки изображения и проверьте его перед отправкой.');
+  const key = id + ':' + revision;
+  if (publishingReviews.has(key)) return;
+  publishingReviews.add(key);
+  try {
+    const result = await api('/post/' + path(id) + '/publish-now', {revision});
+    if (postReview !== review || !dialog.open || review.version !== dialogVersion || businessId !== review.business) return;
+    showPost(result);
+    notify(result.status === 'published' ? (demo ? 'Демо: публикация имитирована.' : 'Пост опубликован.')
+      : ['approved', 'publishing'].includes(result.status) ? 'Публикация согласована на сейчас. Дождитесь отправки и обновите статус.'
+      : result.status === 'delivery_unknown' ? 'Доставка не подтверждена. Проверьте канал; повторная отправка не запускалась.'
+      : 'Отправка не подтверждена. Проверьте статус и сообщение в карточке.');
+  } catch (error) {
+    if (postReview === review && dialog.open && review.version === dialogVersion && businessId === review.business) throw error;
+  } finally { publishingReviews.delete(key); }
 }
 
 function visualStudioCard() {
@@ -915,6 +998,23 @@ function visualStudioCard() {
     + button("Создать изображение", "new-visual", "primary", "image")
     + button("Мои изображения", "visual-gallery", "secondary")
     + button('Собрать видео','new-video','secondary')+button('Мои видео','videos','secondary')+'</div></section>';
+}
+function studioEntryCard() {
+  return '<section class="studio-entry"><div><p class="eyebrow">ИСТОЧНИКИ → СЕРИЯ → ПРОВЕРКА</p><h2>Материалы и кампании</h2>'
+    + '<p>Сохраните свою заметку или идею из браузера. Подготовьте серию постов и проверьте каждое утверждение по источнику.</p></div>'
+    + '<button type="button" class="button secondary" data-view="studio">Открыть студию ' + icon('arrow') + '</button></section>';
+}
+async function openStudioPost(id) {
+  const company = businessId, page = pageRequest, epoch = ++postRequest;
+  const post = await api('/post/' + path(id));
+  if (page === pageRequest && epoch === postRequest && company === businessId && post.business_id === company) showPost(post);
+}
+async function openStudioAsset(asset) {
+  if (!asset?.asset_id || view !== 'studio') return;
+  showDialog(dialogHeading(asset.format === 'story' ? 'Вертикальная карточка' : 'Карточка серии', 'Файл для версии ' + asset.revision + '. Проверьте текст и оформление перед использованием.')
+    + postArt({business_id: businessId, image_asset_id: asset.asset_id}, 'preview-art')
+    + '<div class="dialog-actions">' + button('Скачать PNG', 'download-image', 'primary', 'image', 'disabled data-requires-image')
+    + button('Закрыть', 'close', 'secondary') + '</div>');
 }
 function showVisual(visual) {
   if (visual.asset.business_id !== businessId) throw new Error("Изображение относится к другой компании.");
@@ -935,16 +1035,29 @@ function editableDate(value) {
   const when = new Date(value);
   return new Date(when - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
-async function watchJob(job, business) {
+async function watchJob(job, business, {openReview = false} = {}) {
   const watch = ++watchedJob;
+  const originPage = pageRequest;
   for (let index = 0; index < 25; index++) {
-    if (watch !== watchedJob) return;
+    if (watch !== watchedJob || businessId !== business) return;
     if (job.status === "done") {
-      if (businessId === business) await refresh();
-      notify("Черновики готовы.");
+      if (businessId !== business || watch !== watchedJob) return;
+      if (openReview && originPage === pageRequest && !dialog.open) {
+        await navigate('content', 'review');
+        const readyPage = pageRequest;
+        try {
+          const result = await api('/studio/business/' + path(business) + '/jobs/' + path(job.id));
+          if (watch !== watchedJob || businessId !== business || view !== 'content' || pageRequest !== readyPage || dialog.open) return;
+          if (result.post_ids?.length === 1) await openStudioPost(result.post_ids[0]);
+          else if (result.post_ids?.length) showDialog(dialogHeading('Черновики готовы', 'Откройте каждый пост, проверьте текст и изображение. «Опубликовать сейчас» доступно после этой проверки.')
+            + '<div class="dialog-actions">' + result.post_ids.map((id, index) => button('Проверить пост ' + (index + 1), 'open-post', 'secondary', '', 'data-id="' + safe(id) + '"')).join('') + '</div>');
+        } catch { if (businessId === business && pageRequest === readyPage) notify('Черновики готовы. Откройте их в списке постов.'); }
+      } else if (originPage === pageRequest && !dialog.open) await refresh();
+      if (businessId === business && watch === watchedJob) notify('Черновики готовы. Проверьте материал перед публикацией.');
       return;
     }
     if (job.status === "failed") { notify(job.error || "Подготовка не завершилась."); return; }
+    if (job.status === 'cancelled') { notify('Подготовка отменена.'); return; }
     await new Promise((resolve) => setTimeout(resolve, 3500));
     try { job = await api("/job/" + path(job.id)); }
     catch { notify("Проверьте статус подготовки в чате бота."); return; }
@@ -1207,7 +1320,8 @@ document.addEventListener("click", async (event) => {
         + '<div class="manual-image-preview" hidden></div><p class="manual-hint">' + imageUploadHint() + '</p>'
         + '<p class="manual-hint" data-image-progress aria-live="polite">Если файл не выбран, при сохранении изображение сгенерируется автоматически.</p></div>'
         + '<label class="form-row"><span>Дата и время (необязательно)</span><input name="scheduled_at" type="datetime-local"></label>'
-        + '<p class="manual-hint">Ввод в часовом поясе устройства. Календарь покажет время в ' + safe(state.business.timezone) + '.</p>', "Сохранить черновик");
+        + '<p class="manual-hint">Ввод в часовом поясе устройства. Календарь покажет время в ' + safe(state.business.timezone) + '.</p>'
+        + '<p class="manual-hint">«К публикации» сначала сохранит черновик и откроет проверку версии. Отправка выполняется отдельным подтверждением.</p>', "Сохранить черновик", businessId, 0, 'К публикации');
     } else if (action === "refresh") {
       if (await refresh({transition: true})) notify("Данные обновлены.");
     } else if (action === "retry-image") {
@@ -1257,7 +1371,9 @@ document.addEventListener("click", async (event) => {
         await navigate("business"); notify("Подтвердите профиль, чтобы создать первый пост. Канал понадобится перед согласованием."); return;
       }
       openForm("prepare", "Пост с текстом и изображением", "Опишите тему. AI подготовит текст и подберёт сцену, затем генератор создаст картинку. Оба материала появятся в черновике.",
-        formField("Задание для AI", "request", "textarea", 'maxlength="4000" placeholder="Например: два поста о стекле в архитектуре"'),
+        formField("Задание для AI", "request", "textarea", 'maxlength="4000" placeholder="Например: два поста о стекле в архитектуре"')
+        + '<p class="manual-hint">AI использует уместные эмодзи. Готовый текст и изображение нужно проверить.</p>'
+        + '<label class="checkbox-row"><input type="checkbox" name="open_review" checked> Открыть проверку после генерации, если я остаюсь в этом разделе</label>',
         "Поставить в очередь");
     } else if (action === 'company-invite') {
       openForm('company-invite', 'Пригласить в эту компанию', 'Одноразовое приглашение действует 24 часа. Новый участник получит доступ только к выбранной компании.',
@@ -1335,6 +1451,14 @@ document.addEventListener("click", async (event) => {
         + '</span><input name="scheduled_at" type="datetime-local" ' + (post.scheduled_at ? 'required ' : '')
         + 'value="' + editableDate(post.scheduled_at) + '"></label>',
         "Сохранить версию", id, post.revision);
+    } else if (action === 'review-publish-now') {
+      const epoch = ++postRequest, company = businessId, page = pageRequest;
+      let post;
+      try { post = await api('/post/' + path(id)); }
+      catch (error) { if (epoch === postRequest && company === businessId && page === pageRequest) throw error; return; }
+      if (epoch === postRequest && company === businessId && page === pageRequest && post.business_id === company) showPost(post, {publishNow: true});
+    } else if (action === 'confirm-publish-now') {
+      await publishReviewedPost(id, Number(revision));
     } else if (action === "approve" || action === "reject") {
       const post = await api("/post/" + path(id) + "/" + action, {revision: Number(revision)});
       showPost(post);
@@ -1345,11 +1469,14 @@ document.addEventListener("click", async (event) => {
   finally { control.disabled = false; accessRules.apply(root, currentAccess()); accessRules.apply(dialogBody, currentAccess()); }
 });
 dialog.addEventListener("submit", async (event) => {
+  if (!event.target.dataset?.form) return;
   event.preventDefault();
   if (!canWrite()) { announceError(new Error(accessRules.reason)); return; }
   const form = event.target;
-  const submit = form.querySelector('[type="submit"]');
-  if (submit.disabled) return;
+  const submit = event.submitter || form.querySelector('[type="submit"]');
+  if (submit.disabled || form.dataset.submitting) return;
+  form.dataset.submitting = '1';
+  const publishIntent = submit.dataset?.submitIntent === 'publish';
   submit.disabled = true;
   const submitLabel = submit.textContent;
   submit.textContent = "Выполняется…";
@@ -1443,7 +1570,8 @@ dialog.addEventListener("submit", async (event) => {
       if (values.scheduled_at) payload.scheduled_at = new Date(values.scheduled_at).toISOString();
       const post = await api("/business/" + path(id) + "/draft", payload);
       await saveForm(form, {clear:true});
-      if (currentForm()) showPost(post); await refresh(); notify("Черновик сохранён. Он не согласован к публикации.");
+      if (currentForm()) { showPost(post, {publishNow: publishIntent}); await refresh(); }
+      notify(publishIntent ? 'Черновик сохранён. Проверьте текст, изображение и канал перед подтверждением отправки.' : 'Черновик сохранён. Он не согласован к публикации.');
     } else if (action === "replace-image") {
       const post = await api("/post/" + path(id));
       const assetId = await uploadManualImage(values.image, post.business_id, form);
@@ -1487,10 +1615,11 @@ dialog.addEventListener("submit", async (event) => {
       notify("Новая версия сохранена.");
     } else if (action === "prepare") {
       const requestId = form.dataset.requestId || (form.dataset.requestId = crypto.randomUUID());
-      const job = await api("/business/" + path(id) + "/prepare", {...values, request_id: requestId});
+      const {open_review: openReview, ...payload} = values;
+      const job = await api("/business/" + path(id) + "/prepare", {...payload, request_id: requestId});
       if (currentForm()) dialog.close();
       notify(demo ? "Демонстрационный черновик создан." : "Задание в очереди.");
-      void watchJob(job, id);
+      void watchJob(job, id, {openReview: openReview === 'on'});
     } else {
       await api("/business/" + path(id) + "/" + action, values);
       if (currentForm()) dialog.close();
@@ -1499,7 +1628,7 @@ dialog.addEventListener("submit", async (event) => {
     }
     if (['manual-profile','source','prepare','automation'].includes(action)) await saveForm(form,{clear:true});
   } catch (error) { if (currentForm()) announceError(error); else notify(error.message); }
-  finally { for (const [field, disabled] of fieldStates) field.disabled = disabled; submit.disabled = false; submit.textContent = submitLabel; accessRules.apply(dialogBody, currentAccess()); }
+  finally { delete form.dataset.submitting; for (const [field, disabled] of fieldStates) field.disabled = disabled; submit.disabled = false; submit.textContent = submitLabel; accessRules.apply(dialogBody, currentAccess()); }
 });
 root.addEventListener("submit", async (event) => {
   const form = event.target;
@@ -1679,6 +1808,8 @@ workspace.addEventListener("change", async () => {
 });
 window.addEventListener("pagehide", () => {
   disposeAdmin();
+  disposeStudio();
+  disposePassport();
   for (const pending of imageUrls.values()) void pending.then((url) => { if (url) URL.revokeObjectURL(url); });
   imageUrls.clear();
   imageTypes.clear();
@@ -1687,7 +1818,7 @@ window.addEventListener("hashchange", () => {
   const next = location.hash.slice(1);
   if (views.has(next) && next !== view) void navigate(next).catch(announceError);
 });
-dialog.addEventListener("close", () => { ++postRequest; syncBackButton(); if (manualPreviewUrl) { URL.revokeObjectURL(manualPreviewUrl); manualPreviewUrl = null; } });
+dialog.addEventListener("close", () => { ++postRequest; ++dialogVersion; disposePassport(); syncBackButton(); if (manualPreviewUrl) { URL.revokeObjectURL(manualPreviewUrl); manualPreviewUrl = null; } });
 let attachedBridge = null;
 function attachTelegramBridge() {
   telegram = session.sdk();

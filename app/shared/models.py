@@ -172,7 +172,7 @@ class PublicationResult(Contract):
 class Job(Contract):
     id: str
     business_id: str
-    kind: Literal["prepare", "visual"] = "prepare"
+    kind: Literal["prepare", "visual", "studio_post", "studio_campaign"] = "prepare"
     requested_by: int | None = Field(default=None, strict=True, gt=0)
     caption: str | None = Field(default=None, max_length=900)
     profile_version: int | None = None
@@ -188,6 +188,9 @@ class Job(Contract):
     processed: int = Field(default=0, ge=0)
     total: int = Field(default=0, ge=0)
     updated_at: AwareDatetime | None = None
+    studio_material_ids: list[str] = Field(default_factory=list, max_length=5)
+    studio_campaign_id: str | None = None
+    studio_device_id: str | None = None
 
 
 class Notification(Contract):

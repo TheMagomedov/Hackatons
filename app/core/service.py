@@ -1389,6 +1389,23 @@ class BackendService:
         return self.repo.post_revisions(post_id)
 
     @actor_action
+    def publish_post_now(self, actor_id: int, post_id: str, expected_revision: int) -> PostView:
+        """Confirm one visible revision; the existing publisher does final checks."""
+        post = self._post(actor_id, post_id)
+        business = self._business(actor_id, post.business_id)
+        self._ready(business)
+        asset = self.repo.get_asset(post.image_asset_id) if post.image_asset_id is not None else None
+        if asset and asset.business_id != business.id:
+            raise InvalidInput("Изображение должно принадлежать выбранной компании.")
+        if asset:
+            self.files.read(asset)
+        self._validate_caption(post.text)
+        guard_public_output(post.text)
+        if self.settings.mode == "live" and (post.is_demo or (asset and asset.is_demo)):
+            raise InvalidInput("Тестовый материал нельзя публиковать в live-режиме.")
+        return self.repo.approve_post_now(post_id, expected_revision, actor_id, self.now())
+
+    @actor_action
     def reject_post(self, actor_id: int, post_id: str, expected_revision: int) -> PostView:
         self._post(actor_id, post_id)
         return self.repo.reject_post(post_id, expected_revision, self.now())
@@ -1441,6 +1458,10 @@ class BackendService:
         business = self.repo.get_business(job.business_id)
         try:
             self._business(job.requested_by or business.owner_id, business.id)
+            if job.kind in {'studio_post', 'studio_campaign'}:
+                from app.studio.service import process_job
+
+                return await process_job(self, job)
             if job.kind == 'visual':
                 if job.profile_version != business.profile_version:
                     raise Conflict('Профиль изменился после постановки изображения в очередь.')

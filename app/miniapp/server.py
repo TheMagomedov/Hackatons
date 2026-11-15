@@ -279,6 +279,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
             html = html.replace("<!-- PREVIEW_RUNTIME -->",
                                 '<script src="./demo-store.js" defer></script>'
                                 '<script src="./preview-runtime.js" defer></script>'
+                                '<script src="./studio-preview.js" defer></script>'
                                 '<script src="./admin-preview.js" defer></script>')
         return web.Response(text=html, content_type="text/html")
 
@@ -299,7 +300,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
 
     async def static_file(request):
         name = request.match_info["name"]
-        if name in {"demo-store.js", "preview-runtime.js", "admin-preview.js"} and SERVICE in request.app:
+        if name in {"demo-store.js", "preview-runtime.js", "admin-preview.js", "studio-preview.js"} and SERVICE in request.app:
             raise web.HTTPNotFound()
         response = web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
         if name.endswith(".woff2"):
@@ -642,6 +643,8 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
                 remove_image=edit.remove_image,
             ))
         body = RevisionInput.model_validate(payload)
+        if action == "publish-now":
+            return show(await asyncio.to_thread(svc.publish_post_now, actor, post_id, body.revision))
         change = svc.approve_post if action == "approve" else svc.reject_post
         return show(change(actor, post_id, body.revision))
 
@@ -703,7 +706,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
         web.get("/mini/", index),
         web.get("/mini/health", health),
         web.post("/mini/session/vk", vk_session),
-        web.get(r"/mini/{name:styles\.css|overview\.css|calendar\.css|brand\.css|admin\.css|app\.js|admin\.js|admin-preview\.js|session\.js|demo-store\.js|preview-runtime\.js|transport\.js|access\.js|inter-variable\.woff2|inter-OFL\.txt|brand-logo(?:-white)?\.png|brand-pattern-[123]\.png|brand-(?:intro|avenir-regular|avenir-medium|avenir-demi|avenir-bold)\.ttf}", static_file),
+        web.get(r"/mini/{name:styles\.css|overview\.css|calendar\.css|brand\.css|admin\.css|studio\.css|app\.js|admin\.js|admin-preview\.js|studio\.js|studio-preview\.js|session\.js|demo-store\.js|preview-runtime\.js|transport\.js|access\.js|inter-variable\.woff2|inter-OFL\.txt|brand-logo(?:-white)?\.png|brand-pattern-[123]\.png|brand-(?:intro|avenir-regular|avenir-medium|avenir-demi|avenir-bold)\.ttf}", static_file),
         web.get("/mini/api/state", state),
         web.get("/mini/api/business/{id}/posts", posts),
         web.get("/mini/api/business/{id}/calendar", calendar),
@@ -748,7 +751,7 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
         web.post('/mini/api/job/{id}/retry-visual', retry_visual),
         web.get("/mini/api/post/{id}", post),
         web.get("/mini/api/post/{id}/revisions", post_revisions),
-        web.post("/mini/api/post/{id}/{action:edit|approve|reject}", change_post),
+        web.post("/mini/api/post/{id}/{action:edit|approve|reject|publish-now}", change_post),
         web.post("/mini/api/post/{id}/revise-{kind:text|image}", revise_post),
         web.post("/mini/api/post/{id}/refresh-context", refresh_context),
         web.get("/mini/api/asset/{id}", asset),
@@ -761,6 +764,9 @@ def create_app(service: BackendService | None = None, *, token: str = "") -> web
     from app.miniapp.admin import register as register_admin
 
     register_admin(app, context, json_body)
+    from app.studio.api import register as register_studio
+
+    register_studio(app, service, context, json_body)
     return app
 
 

@@ -58,7 +58,7 @@ class DemoAI:
 
     async def write_post(self, profile: BusinessProfile, item: PlanItem) -> TextDraft:
         return TextDraft(
-            text="[ДЕМО] Проверяем подготовку, согласование и публикацию. Этот текст не создан AI.",
+            text="💡 [ДЕМО] Проверяем подготовку, согласование и публикацию. Этот текст не создан AI.",
             image_brief=item.image_brief,
         )
 

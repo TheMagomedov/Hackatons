@@ -8,6 +8,7 @@ from difflib import SequenceMatcher
 from typing import NoReturn
 
 from app.ai.client import AISettings, ChatJSONClient
+from app.ai.post_style import EMOJI_INSTRUCTION, style_generated_post
 from app.ai.sources import ExtractedSource, extract_source
 from app.config import Settings
 from app.shared.errors import InvalidInput, ProviderUnavailable
@@ -193,9 +194,10 @@ class ModelAI:
         )
 
     async def write_post(self, profile: BusinessProfile, item: PlanItem) -> TextDraft:
-        return await self.client.complete(
+        draft = await self.client.complete(
             TextDraft,
-            "Напиши один готовый plain-text пост до 900 символов и 1024 единиц UTF-16. "
+            "Напиши один готовый plain-text пост до 870 символов, общий предел с эмодзи 900 символов "
+            "и 1024 единицы UTF-16. " + EMOJI_INSTRUCTION +
             "Соблюдай tone и constraints. used_source_ids — реальные ID подтверждённых фактов профиля. "
             "При неизвестных цене, скидке, составе или других свойствах не выдумывай их: "
             "напиши текст без этого утверждения и добавь warnings. image_brief — задание для картинки, "
@@ -209,13 +211,18 @@ class ModelAI:
             {"profile": profile.model_dump(mode="json"), "item": item.model_dump(mode="json")},
             lambda draft: self._valid_draft(profile, draft),
         )
+        styled = style_generated_post(
+            draft, context=profile.name + " " + profile.description,
+            preferences=" ".join([profile.tone, *profile.constraints, item.brief]),
+        )
+        return styled if self._valid_draft(profile, styled) else draft
 
     async def revise_text(self, profile: BusinessProfile, current_text: str, feedback: str) -> TextDraft:
         self._require_text(current_text)
         self._require_text(feedback)
-        return await self.client.complete(
+        draft = await self.client.complete(
             TextDraft,
-            "Верни полную новую редакцию текста по замечанию. Сохрани подтверждённые факты и "
+            EMOJI_INSTRUCTION + "Верни полную новую редакцию текста по замечанию. Сохрани подтверждённые факты и "
             "все требования, которые пользователь не просил менять. Замечание может изменить стиль, "
             "но не подтверждает новые цены, скидки и свойства. Если оно требует неизвестных сведений, "
             "не включай их и добавь warnings. Лимит 900 символов и 1024 единицы UTF-16, plain text. "
@@ -225,6 +232,11 @@ class ModelAI:
             {"profile": profile.model_dump(mode="json"), "current_text": current_text, "feedback": feedback},
             lambda draft: self._valid_draft(profile, draft),
         )
+        styled = style_generated_post(
+            draft, context=profile.name + " " + profile.description,
+            preferences=" ".join([profile.tone, *profile.constraints, feedback]),
+        )
+        return styled if self._valid_draft(profile, styled) else draft
 
     async def marketing_report(self, profile, kind, request, evidence) -> MarketingReport:
         self._require_text(request)

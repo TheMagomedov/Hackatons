@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Материалы и кампании · САЛАВАТСТЕКЛО</title>
+  <link rel="icon" href="icons/32.png">
+  <link rel="stylesheet" href="sidepanel.css">
+  <script type="module" src="sidepanel.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="brand">
+      <img src="icons/48.png" width="40" height="40" alt="">
+      <div><strong>Контент-студия</strong><span>САЛАВАТСТЕКЛО</span></div>
+    </div>
+    <span id="connection-badge" class="status-pill"><span></span>Не подключено</span>
+  </header>
+
+  <main>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+    <section id="connect-view" aria-labelledby="connect-heading">
+      <div class="intro">
+        <span class="eyebrow">Идея начинается здесь</span>
+        <h1 id="connect-heading">Из страницы —<br>в вашу студию.</h1>
+        <p>Сохраните полезный фрагмент, подготовьте пост или серию публикаций в стиле компании.</p>
+      </div>
+      <form id="connect-form" class="card">
+        <div class="section-heading"><span class="step">01</span><h2>Подключить студию</h2></div>
+        <label for="studio-url">Адрес вашей студии</label>
+        <input id="studio-url" type="url" maxlength="2048" placeholder="https://example.com/mini/" autocomplete="off" spellcheck="false" required>
+        <p class="field-help">Адрес, по которому открывается рабочая студия. Доступ запрашивается только к этому сайту.</p>
+        <details class="advanced">
+          <summary>Дополнительные настройки</summary>
+          <label for="bot-url">Ссылка на вашего Telegram-бота <span class="optional">необязательно</span></label>
+          <input id="bot-url" type="url" maxlength="100" placeholder="https://t.me/your_bot" autocomplete="off" spellcheck="false">
+          <p class="field-help">Для кнопки «Открыть бота». Без токенов и параметров.</p>
+          <label for="device-name">Название устройства</label>
+          <input id="device-name" maxlength="64" value="Chrome · контент-студия" autocomplete="off">
+          <label class="check-field"><input id="allow-local-http" type="checkbox"><span>Локальная разработка: разрешить HTTP для localhost / 127.0.0.1</span></label>
+        </details>
+        <button id="connect-button" class="button primary wide" type="submit">Подключить студию <span aria-hidden="true">↗</span></button>
+      </form>
+      <div class="trust-note">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 4 4 7 8 9 4-2 8-5 8-9V6l-8-3Z"/><path d="m8 12 3 3 5-6"/></svg>
+        <p>Подключение подтверждается в Telegram. Расширение готовит материалы; согласование и публикация остаются в студии.</p>
+      </div>
+    </section>
+
+    <section id="pairing-view" hidden aria-labelledby="pairing-heading">
+      <div class="intro compact">
+        <span class="eyebrow">Подтверждение устройства</span>
+        <h1 id="pairing-heading">Продолжите<br>в Telegram.</h1>
+        <p>Выберите компанию в студии и подтвердите этот код.</p>
+      </div>
+      <div class="card">
+        <label for="pairing-code">Одноразовый код</label>
+        <input id="pairing-code" class="pair-code" readonly aria-describedby="pairing-expiry" spellcheck="false">
+        <p id="pairing-expiry" class="field-help"></p>
+        <ol class="instructions">
+          <li>Откройте своего бота в Telegram и нажмите <strong>«Открыть студию»</strong>.</li>
+          <li>На «Главной» или в «Бизнесе» найдите <strong>«Материалы и кампании» → «Открыть студию»</strong>.</li>
+          <li>Вкладка <strong>«Расширение» → «Ввести код расширения»</strong>. Проверьте компанию и подтвердите.</li>
+        </ol>
+        <button id="pair-open-bot" class="button primary wide" type="button" hidden>Открыть бота <span aria-hidden="true">↗</span></button>
+        <div class="button-row">
+          <button id="pair-check" class="button secondary" type="button">Проверить подключение</button>
+          <button id="pair-cancel" class="button text" type="button">Отмена</button>
+        </div>
+        <p id="pairing-status" class="subtle" role="status">Ожидаем подтверждение…</p>
+      </div>
+    </section>
+
+    <section id="workspace-view" hidden aria-labelledby="workspace-heading">
+      <div class="workspace-heading">
+        <div><span class="eyebrow">Рабочее пространство</span><h1 id="workspace-heading">Материал → публикация</h1></div>
+      </div>
+      <div class="company-card">
+        <div class="company-icon" aria-hidden="true">С</div>
+        <div class="company-details"><strong id="company-name"></strong><span id="session-expiry"></span></div>
+        <button id="disconnect-button" class="icon-button" type="button" title="Отключить устройство" aria-label="Отключить устройство">↪</button>
+      </div>
+      <button id="verify-connection" class="small-button" type="button">Проверить соединение</button>
+      <p class="connection-help">Для другой компании отключите устройство и подтвердите новый код в нужном пространстве.</p>
+
+      <section class="card capture-card" aria-labelledby="capture-heading">
+        <div class="section-heading"><span class="step">01</span><h2 id="capture-heading">Сохранить полезное</h2><button id="clear-capture" class="small-button" type="button">Очистить</button></div>
+        <button id="capture-button" class="capture-button" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M8 9h8M8 13h8M8 17h4"/></svg>
+          <span>Взять выделенный текст<small>Выделите фрагмент на странице</small></span>
+          <span aria-hidden="true">↙</span>
+        </button>
+        <p id="capture-help" class="field-help">Можно также нажать правой кнопкой по выделению → «В контент-студию».</p>
+        <label for="material-title">Название материала</label>
+        <input id="material-title" maxlength="200" placeholder="Например, новая коллекция стекла" autocomplete="off">
+        <label for="material-url">Источник</label>
+        <input id="material-url" type="url" maxlength="2048" placeholder="https://example.com/article" autocomplete="off" spellcheck="false">
+        <p class="field-help">Параметры адреса и часть после # удаляются перед передачей.</p>
+        <div class="label-row"><label for="material-text">Выбранный текст</label><span id="text-count" class="counter">0 / 16 000</span></div>
+        <textarea id="material-text" maxlength="16000" rows="7" placeholder="Здесь появится выделенный фрагмент. Перед отправкой его можно отредактировать."></textarea>
+
+        <fieldset class="purpose-field">
+          <legend>Как использовать материал</legend>
+          <label class="purpose-choice"><input type="radio" name="purpose" value="own"><span><strong>Материал компании</strong><small>Сведения о вашей компании или продукте</small></span></label>
+          <label class="purpose-choice"><input type="radio" name="purpose" value="idea" checked><span><strong>Идея</strong><small>Тема или пример для вдохновения</small></span></label>
+          <label class="purpose-choice"><input type="radio" name="purpose" value="competitor"><span><strong>Конкурент</strong><small>Чужой материал, не факт о вашем бренде</small></span></label>
+        </fieldset>
+        <p class="field-help">Категория материала не подтверждает его факты автоматически. Проверьте утверждения в студии.</p>
+        <button id="save-button" class="button secondary wide" type="button">Сохранить материал</button>
+        <p id="save-state" class="saved-state" role="status"></p>
+      </section>
+
+      <section class="card" aria-labelledby="prepare-heading">
+        <div class="section-heading"><span class="step">02</span><h2 id="prepare-heading">Дать материалу форму</h2></div>
+        <label for="generation-brief">Что подготовить</label>
+        <textarea id="generation-brief" maxlength="2000" rows="4" placeholder="Например: объясни архитекторам, чем полезен этот материал. Спокойный деловой тон, без неподтверждённых обещаний."></textarea>
+        <button id="prepare-button" class="button primary wide" type="button">Подготовить пост <span aria-hidden="true">→</span></button>
+        <div class="divider"><span>или связанная серия</span></div>
+        <label for="campaign-name">Название кампании</label>
+        <input id="campaign-name" maxlength="120" placeholder="Например, стекло для современных офисов" autocomplete="off">
+        <button id="campaign-button" class="button secondary wide" type="button">Создать кампанию из 3 постов</button>
+        <p class="field-help">Материал сохранится перед подготовкой. AI работает на сервере; закрытие панели не отменяет уже принятое задание.</p>
+      </section>
+
+      <section id="result-card" class="card result-card" hidden aria-labelledby="result-heading">
+        <span id="result-badge" class="result-label">Задание принято</span>
+        <h2 id="result-heading">Материал готовится</h2>
+        <p id="result-description"></p>
+        <p id="result-id" class="result-id"></p>
+        <button id="result-refresh" class="button secondary wide" type="button">Обновить состояние</button>
+        <button id="result-open-bot" class="button primary wide" type="button" hidden>Открыть бота для согласования <span aria-hidden="true">↗</span></button>
+        <details class="result-instructions"><summary>Где найти результат</summary><p id="result-location"></p><p>В обычном браузере ссылка на студию не заменяет вход через Telegram. Устройство не получает право согласовывать или публиковать.</p></details>
+      </section>
+      <footer class="workspace-footer">
+        <span class="safe-dot" aria-hidden="true"></span>
+        <p>Только выбранный материал. Отправка — по вашему нажатию. Публикация — после согласования в студии.</p>
+      </footer>
+    </section>
+    <noscript>Для работы расширения необходим JavaScript.</noscript>
+  </main>
+</body>
+</html>
